@@ -22,6 +22,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { AvatarIcon } from '../components/AvatarIcon';
 import { ROLE_LABELS } from '../utils/theme';
+import { isPlaceholderFirstName, isPlaceholderLastName } from '../utils/profileCompletion';
 import { useWebPush } from '../utils/useWebPush';
 import {
   Button,
@@ -47,10 +48,15 @@ export const AccountPage: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
-  const [firstName, setFirstName] = useState(profile?.firstName || '');
-  const [lastName, setLastName] = useState(profile?.lastName || '');
+  const [firstName, setFirstName] = useState(() =>
+    isPlaceholderFirstName(profile?.firstName) ? '' : (profile?.firstName || '')
+  );
+  const [lastName, setLastName] = useState(() =>
+    isPlaceholderLastName(profile?.lastName) ? '' : (profile?.lastName || '')
+  );
   const [savingName, setSavingName] = useState(false);
   const [nameSavedMessage, setNameSavedMessage] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
 
   const {
     isSupported: pushSupported,
@@ -91,21 +97,25 @@ export const AccountPage: React.FC = () => {
 
   useEffect(() => {
     if (profile) {
-      setFirstName(profile.firstName || '');
-      setLastName(profile.lastName || '');
+      setFirstName(isPlaceholderFirstName(profile.firstName) ? '' : (profile.firstName || ''));
+      setLastName(isPlaceholderLastName(profile.lastName) ? '' : (profile.lastName || ''));
     }
   }, [profile?.firstName, profile?.lastName]);
 
   const handleSaveName = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firstName.trim()) return;
+    setNameError(null);
+    if (!firstName.trim() || isPlaceholderFirstName(firstName)) {
+      setNameError('Inserisci un nome valido.');
+      return;
+    }
     try {
       setSavingName(true);
       await updateProfileName(firstName, lastName);
       setNameSavedMessage(true);
       setTimeout(() => setNameSavedMessage(false), 3000);
-    } catch (err) {
-      console.error('Errore aggiornamento nome:', err);
+    } catch (err: any) {
+      setNameError(err?.message || 'Errore durante il salvataggio del nome.');
     } finally {
       setSavingName(false);
     }
@@ -143,7 +153,8 @@ export const AccountPage: React.FC = () => {
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-xl font-bold text-slate-900 truncate">
-                {profile?.firstName} {profile?.lastName}
+                {(isPlaceholderFirstName(profile?.firstName) ? '' : profile?.firstName) || 'Studente'}{' '}
+                {isPlaceholderLastName(profile?.lastName) ? '' : profile?.lastName}
               </h2>
               <span className="text-xs font-semibold text-[#2563EB]">
                 · {effectiveRoleInfo.title}
@@ -204,7 +215,12 @@ export const AccountPage: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-between pt-1">
-            {nameSavedMessage ? (
+            {nameError ? (
+              <span className="text-xs font-semibold text-rose-600 flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5" />
+                {nameError}
+              </span>
+            ) : nameSavedMessage ? (
               <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
                 <Check className="w-3.5 h-3.5" />
                 Modifiche salvate

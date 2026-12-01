@@ -56,6 +56,7 @@ import {
   InteractiveCompletionBar
 } from '../components/ui/InteractiveCompletionBar';
 import {
+  isPlaceholderFirstName,
   isProfileLocallyCompleted,
   ProfileModuleStep
 } from '../utils/profileCompletion';
@@ -161,18 +162,34 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
     } catch {
       // Fallback
     }
-  }, [profile?.classId, profile?.activeClassId, profile?.uid, profile?.className, currentClass?.name, effectiveRole, onRefreshOwnProfile]);
+  }, [
+    profile?.classId,
+    profile?.activeClassId,
+    profile?.uid,
+    profile?.firstName,
+    profile?.lastName,
+    profile?.email,
+    profile?.avatarId,
+    profile?.className,
+    currentClass?.name,
+    effectiveRole,
+    onRefreshOwnProfile
+  ]);
 
   useEffect(() => {
     refreshData();
   }, [refreshData]);
 
   useEffect(() => {
-    const handleProfileCompleted = () => {
+    const handleProfileSync = () => {
       refreshData();
     };
-    window.addEventListener('classhub-profile-completed', handleProfileCompleted);
-    return () => window.removeEventListener('classhub-profile-completed', handleProfileCompleted);
+    window.addEventListener('classhub-profile-updated', handleProfileSync);
+    window.addEventListener('classhub-profile-completed', handleProfileSync);
+    return () => {
+      window.removeEventListener('classhub-profile-updated', handleProfileSync);
+      window.removeEventListener('classhub-profile-completed', handleProfileSync);
+    };
   }, [refreshData]);
 
   // Week calculation (Monday - Friday: 5 days)
@@ -506,8 +523,9 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
       }
     }
 
+    const cleanFirstName = !isPlaceholderFirstName(profile?.firstName) ? profile?.firstName?.trim() : '';
     return {
-      greeting: profile?.firstName ? `${greetingPrefix}, ${profile.firstName}` : greetingPrefix,
+      greeting: cleanFirstName ? `${greetingPrefix}, ${cleanFirstName}` : greetingPrefix,
       todayFormatted: format(now, 'EEEE d MMMM', { locale: it }),
       next,
       nextWhenLabel,

@@ -11,7 +11,11 @@ import {
   Calendar
 } from 'lucide-react';
 import { ProfileCompletionSummary, ProfileSectionKey } from '../../types';
-import { ProfileModuleStep } from '../../utils/profileCompletion';
+import {
+  isPlaceholderFirstName,
+  isPlaceholderLastName,
+  ProfileModuleStep
+} from '../../utils/profileCompletion';
 
 export interface CompletionMilestone {
   step: ProfileModuleStep;
@@ -549,7 +553,8 @@ export function buildProfileMilestones(params: {
   hasSensitiveInfo: boolean;
 }): CompletionMilestone[] {
   const idFilled =
-    (params.firstName?.trim() ? 1 : 0) + (params.lastName?.trim() ? 1 : 0);
+    (!isPlaceholderFirstName(params.firstName) ? 1 : 0) +
+    (!isPlaceholderLastName(params.lastName) ? 1 : 0);
   const anaFilled =
     (params.birthDate?.trim() ? 1 : 0) + (params.birthPlace?.trim() ? 1 : 0);
   const contactsFilled =

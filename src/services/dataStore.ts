@@ -920,14 +920,48 @@ class LocalDataStore {
     }
   }
 
-  public updateProfile(uid: string, updates: Partial<UserProfile>): void {
-    if (this.state.users[uid]) {
-      this.state.users[uid] = {
-        ...this.state.users[uid],
-        ...updates
-      };
-      this.notify();
-    }
+  public updateProfile(
+    uid: string,
+    updates: Partial<UserProfile>,
+    fallbackBase?: Partial<UserProfile>
+  ): void {
+    const existing = this.state.users[uid];
+    const cleanUpdates: Partial<UserProfile> = {};
+    (Object.keys(updates) as Array<keyof UserProfile>).forEach((key) => {
+      if (updates[key] !== undefined) {
+        (cleanUpdates as any)[key] = updates[key];
+      }
+    });
+
+    const base: UserProfile = existing || {
+      uid,
+      firstName: fallbackBase?.firstName || '',
+      lastName: fallbackBase?.lastName || '',
+      email: fallbackBase?.email || '',
+      role: fallbackBase?.role || 'STUDENT',
+      avatarId: fallbackBase?.avatarId || 'avatar-blue',
+      classId: fallbackBase?.classId ?? null,
+      activeClassId: fallbackBase?.activeClassId ?? null,
+      className: fallbackBase?.className ?? null,
+      createdAt: fallbackBase?.createdAt || new Date().toISOString()
+    };
+
+    this.state.users[uid] = {
+      ...base,
+      ...cleanUpdates,
+      uid
+    };
+    this.notify();
+  }
+
+  public cacheUserSilent(user: UserProfile): void {
+    const existing = this.state.users[user.uid];
+    this.state.users[user.uid] = {
+      ...(existing || {}),
+      ...user,
+      uid: user.uid
+    };
+    this.saveToStorage(this.state);
   }
 
   // --- Events ---
@@ -1347,16 +1381,44 @@ class LocalDataStore {
   ): StudentPersonalDetails {
     if (!this.state.studentProfiles) this.state.studentProfiles = {};
     const current = this.getStudentPersonalDetails(userId);
-    const next: StudentPersonalDetails = {
+    const merged: StudentPersonalDetails = {
       ...current,
-      ...updates,
       userId,
       updatedBy: updatedBy || current.updatedBy,
-      updatedAt: new Date().toISOString()
+      updatedAt: updates.updatedAt || new Date().toISOString()
     };
-    this.state.studentProfiles[userId] = next;
+
+    if (updates.birthDate !== undefined) {
+      merged.birthDate = updates.birthDate.trim() || undefined;
+    }
+    if (updates.birthPlace !== undefined) {
+      merged.birthPlace = updates.birthPlace.trim() || undefined;
+    }
+    if (updates.phone !== undefined) {
+      merged.phone = updates.phone.trim() || undefined;
+    }
+    if (updates.residenceCity !== undefined) {
+      merged.residenceCity = updates.residenceCity.trim() || undefined;
+    }
+    if (updates.appleCalendarEnabled !== undefined) {
+      merged.appleCalendarEnabled = Boolean(updates.appleCalendarEnabled);
+    }
+
+    this.state.studentProfiles[userId] = merged;
     this.notify();
-    return next;
+    return merged;
+  }
+
+  public cacheStudentPersonalDetailsSilent(
+    userId: string,
+    details: StudentPersonalDetails
+  ): void {
+    if (!this.state.studentProfiles) this.state.studentProfiles = {};
+    this.state.studentProfiles[userId] = {
+      ...details,
+      userId
+    };
+    this.saveToStorage(this.state);
   }
 
   public getStudentFamilyContacts(studentId: string): StudentFamilyContact[] {
@@ -1375,7 +1437,7 @@ class LocalDataStore {
       ...contact,
       id,
       studentId,
-      updatedAt: now,
+      updatedAt: contact.updatedAt || now,
       createdAt: contact.createdAt || now
     };
     let nextList = contact.id
@@ -1387,6 +1449,31 @@ class LocalDataStore {
     this.state.studentFamilyContacts[studentId] = nextList;
     this.notify();
     return nextContact;
+  }
+
+  public setStudentFamilyContactsSilent(
+    studentId: string,
+    contacts: StudentFamilyContact[]
+  ): void {
+    if (!this.state.studentFamilyContacts) this.state.studentFamilyContacts = {};
+    this.state.studentFamilyContacts[studentId] = contacts.slice();
+    this.saveToStorage(this.state);
+  }
+
+  public upsertStudentFamilyContactSilent(
+    studentId: string,
+    contact: StudentFamilyContact
+  ): void {
+    if (!this.state.studentFamilyContacts) this.state.studentFamilyContacts = {};
+    const list = this.state.studentFamilyContacts[studentId] || [];
+    let nextList = list.some(c => c.id === contact.id)
+      ? list.map(c => (c.id === contact.id ? contact : c))
+      : [...list, contact];
+    if (contact.isPrimary) {
+      nextList = nextList.map(c => (c.id === contact.id ? c : { ...c, isPrimary: false }));
+    }
+    this.state.studentFamilyContacts[studentId] = nextList;
+    this.saveToStorage(this.state);
   }
 
   public deleteStudentFamilyContact(studentId: string, contactId: string): void {
@@ -1409,14 +1496,30 @@ class LocalDataStore {
     const current = this.state.studentSensitiveInfo[userId] || { userId };
     const next: StudentSensitiveInfo = {
       ...current,
-      ...info,
       userId,
       updatedBy: updatedBy || current.updatedBy,
       updatedAt: new Date().toISOString()
     };
+    if (info.allergies !== undefined) next.allergies = info.allergies.trim() || undefined;
+    if (info.medicalNotes !== undefined) next.medicalNotes = info.medicalNotes.trim() || undefined;
+    if (info.importantNotes !== undefined) next.importantNotes = info.importantNotes.trim() || undefined;
+
     this.state.studentSensitiveInfo[userId] = next;
     this.notify();
     return next;
+  }
+
+  public cacheStudentSensitiveInfoSilent(
+    userId: string,
+    info: StudentSensitiveInfo | null
+  ): void {
+    if (!this.state.studentSensitiveInfo) this.state.studentSensitiveInfo = {};
+    if (info) {
+      this.state.studentSensitiveInfo[userId] = info;
+    } else {
+      delete this.state.studentSensitiveInfo[userId];
+    }
+    this.saveToStorage(this.state);
   }
 
   public resetToDefaults(): void {

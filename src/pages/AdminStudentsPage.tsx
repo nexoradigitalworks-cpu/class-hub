@@ -73,11 +73,11 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
     loadDirectory();
   }, [loadDirectory]);
 
-  // Real-time refresh when student completes profile or Admin marks seen
+  // Real-time refresh when student updates or completes profile or Admin marks seen
   useEffect(() => {
     if (!isAdmin || !activeClassId) return;
 
-    const handleProfileCompleted = () => {
+    const handleProfileSync = () => {
       loadDirectory(true);
       setSeenTick((t) => t + 1);
     };
@@ -86,13 +86,19 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
       setSeenTick((t) => t + 1);
     };
 
-    window.addEventListener('classhub-profile-completed', handleProfileCompleted);
+    window.addEventListener('classhub-profile-updated', handleProfileSync);
+    window.addEventListener('classhub-profile-completed', handleProfileSync);
     window.addEventListener('classhub-admin-profiles-seen', handleSeenChanged);
 
     let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
     if (isSupabaseConfigured && supabase) {
       channel = supabase
         .channel(`admin-students-${activeClassId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'profiles' },
+          () => loadDirectory(true)
+        )
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'student_profiles' },
@@ -107,7 +113,8 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
     }
 
     return () => {
-      window.removeEventListener('classhub-profile-completed', handleProfileCompleted);
+      window.removeEventListener('classhub-profile-updated', handleProfileSync);
+      window.removeEventListener('classhub-profile-completed', handleProfileSync);
       window.removeEventListener('classhub-admin-profiles-seen', handleSeenChanged);
       if (channel && supabase) {
         supabase.removeChannel(channel);

@@ -59,8 +59,7 @@ function AppContent() {
     effectiveRole,
     isAdmin,
     logout,
-    updateProfileName,
-    updateProfileAvatar
+    refreshUserProfile
   } = useAuth();
   const activeClassId = profile?.activeClassId || profile?.classId || '';
 
@@ -152,6 +151,9 @@ function AppContent() {
         activeClassId,
         currentClass?.name || profile.className
       );
+      if (data.completion.percentage >= 100) {
+        markProfileLocallyCompleted(profile.uid, activeClassId);
+      }
       setOwnProfileBundle(data);
     } catch {
       // Do not hard-block if offline/transient error
@@ -161,6 +163,10 @@ function AppContent() {
   }, [
     currentUser?.uid,
     profile?.uid,
+    profile?.firstName,
+    profile?.lastName,
+    profile?.email,
+    profile?.avatarId,
     activeClassId,
     pendingClassCelebration,
     effectiveRole,
@@ -225,7 +231,7 @@ function AppContent() {
 
   // Real-time listeners for profile completion & Admin arrival badge updates
   useEffect(() => {
-    const handleProfileCompleted = () => {
+    const handleProfileSync = () => {
       loadOwnProfile();
       updateCounts();
     };
@@ -233,7 +239,8 @@ function AppContent() {
       updateCounts();
     };
 
-    window.addEventListener('classhub-profile-completed', handleProfileCompleted);
+    window.addEventListener('classhub-profile-updated', handleProfileSync);
+    window.addEventListener('classhub-profile-completed', handleProfileSync);
     window.addEventListener('classhub-admin-profiles-seen', handleSeenChanged);
 
     let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
@@ -254,7 +261,8 @@ function AppContent() {
     }
 
     return () => {
-      window.removeEventListener('classhub-profile-completed', handleProfileCompleted);
+      window.removeEventListener('classhub-profile-updated', handleProfileSync);
+      window.removeEventListener('classhub-profile-completed', handleProfileSync);
       window.removeEventListener('classhub-admin-profiles-seen', handleSeenChanged);
       if (channel && supabase) {
         supabase.removeChannel(channel);
@@ -417,11 +425,11 @@ function AppContent() {
               initialStep={getFirstIncompleteModuleStep(ownProfileBundle)}
               mandatory={true}
               onRefreshProfile={loadOwnProfile}
-              onIdentitySaved={async (firstName, lastName, avatarId) => {
-                await updateProfileName(firstName, lastName);
-                if (avatarId && avatarId !== profile.avatarId) {
-                  await updateProfileAvatar(avatarId);
-                }
+              onIdentitySaved={async () => {
+                await refreshUserProfile();
+              }}
+              onEmailSaved={async () => {
+                await refreshUserProfile();
               }}
               onClose={() => {
                 setGateDismissed(true);

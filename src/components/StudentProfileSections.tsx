@@ -11,7 +11,13 @@ import {
   UserRole
 } from '../types';
 import { PREDEFINED_AVATARS, ROLE_LABELS } from '../utils/theme';
-import { formatRelationDisplay, ProfileModuleStep } from '../utils/profileCompletion';
+import {
+  formatRelationDisplay,
+  isPlaceholderFirstName,
+  isPlaceholderLastName,
+  ProfileModuleStep
+} from '../utils/profileCompletion';
+import { emitProfileUpdatedEvent } from '../utils/adminProfileNotifications';
 import { studentProfileAdapter } from '../services/adapters';
 import { AvatarIcon } from './AvatarIcon';
 import {
@@ -34,8 +40,17 @@ interface StudentProfileSectionsProps {
   isAdminView?: boolean;
   onUpdated: () => Promise<void> | void;
   onIdentitySaved?: (firstName: string, lastName: string, avatarId?: string) => Promise<void> | void;
+  onEmailSaved?: (email: string) => Promise<void> | void;
   onOpenModuleAtStep?: (step: ProfileModuleStep) => void;
   onNotify: (message: string) => void;
+}
+
+function cleanFirstValue(v?: string | null): string {
+  return isPlaceholderFirstName(v) ? '' : (v || '').trim();
+}
+
+function cleanLastValue(v?: string | null): string {
+  return isPlaceholderLastName(v) ? '' : (v || '').trim();
 }
 
 export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
@@ -45,6 +60,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
   isAdminView = false,
   onUpdated,
   onIdentitySaved,
+  onEmailSaved,
   onOpenModuleAtStep,
   onNotify
 }) => {
@@ -52,9 +68,11 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
   const [editingSection, setEditingSection] = useState<ProfileSectionKey | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const canEditOwnerAccountFields = bundle.userId === viewerUserId;
+
   // Identity form
-  const [firstName, setFirstName] = useState(bundle.firstName);
-  const [lastName, setLastName] = useState(bundle.lastName);
+  const [firstName, setFirstName] = useState(() => cleanFirstValue(bundle.firstName));
+  const [lastName, setLastName] = useState(() => cleanLastValue(bundle.lastName));
   const [avatarId, setAvatarId] = useState(bundle.avatarId);
 
   // Anagrafica form
@@ -64,6 +82,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
 
   // Contacts form
   const [phone, setPhone] = useState(bundle.details.phone || '');
+  const [email, setEmail] = useState(bundle.email || '');
 
   // Family contact modal/form
   const [editingFamilyId, setEditingFamilyId] = useState<string | 'NEW' | null>(null);
@@ -83,13 +102,14 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
   const [confirmSensitiveSave, setConfirmSensitiveSave] = useState(false);
 
   useEffect(() => {
-    setFirstName(bundle.firstName);
-    setLastName(bundle.lastName);
+    setFirstName(cleanFirstValue(bundle.firstName));
+    setLastName(cleanLastValue(bundle.lastName));
     setAvatarId(bundle.avatarId);
     setBirthDate(bundle.details.birthDate || '');
     setBirthPlace(bundle.details.birthPlace || '');
     setResidenceCity(bundle.details.residenceCity || '');
     setPhone(bundle.details.phone || '');
+    setEmail(bundle.email || '');
     setAllergies(bundle.sensitiveInfo?.allergies || '');
     setMedicalNotes(bundle.sensitiveInfo?.medicalNotes || '');
     setImportantNotes(bundle.sensitiveInfo?.importantNotes || '');
@@ -97,7 +117,16 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
     setEditingFamilyId(null);
     setConfirmSensitiveSave(false);
     setSensitiveRevealed(!isAdminView);
-  }, [bundle.userId, bundle.firstName, bundle.lastName, bundle.avatarId, bundle.details, bundle.sensitiveInfo, isAdminView]);
+  }, [
+    bundle.userId,
+    bundle.firstName,
+    bundle.lastName,
+    bundle.email,
+    bundle.avatarId,
+    bundle.details,
+    bundle.sensitiveInfo,
+    isAdminView
+  ]);
 
   const jumpToSection = (section: ProfileSectionKey) => {
     if (onOpenModuleAtStep && (!isAdminView || bundle.userId === viewerUserId)) {
@@ -123,17 +152,24 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
 
   const handleSaveIdentity = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanFirst = firstName.trim();
+    const cleanLast = lastName.trim();
+    if (!cleanFirst || isPlaceholderFirstName(cleanFirst)) {
+      onNotify('Inserisci un nome valido per salvare.');
+      return;
+    }
     try {
       setSaving(true);
       await studentProfileAdapter.saveStudentIdentity(
         bundle.userId,
         viewerUserId,
         viewerRole,
-        { firstName, lastName, avatarId }
+        { firstName: cleanFirst, lastName: cleanLast, avatarId }
       );
       if (onIdentitySaved) {
-        await onIdentitySaved(firstName, lastName, avatarId);
+        await onIdentitySaved(cleanFirst, cleanLast, avatarId);
       }
+      emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       setEditingSection(null);
       onNotify('Identità aggiornata');
@@ -149,11 +185,11 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
     try {
       setSaving(true);
       await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
-        ...bundle.details,
-        birthDate,
-        birthPlace,
-        residenceCity
+        birthDate: birthDate.trim(),
+        birthPlace: birthPlace.trim(),
+        residenceCity: residenceCity.trim()
       });
+      emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       setEditingSection(null);
       onNotify('Dati anagrafici salvati');
@@ -166,12 +202,38 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
 
   const handleSaveContacts = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanPhone = phone.trim();
+    const cleanEmail = email.trim();
+    if (
+      cleanPhone &&
+      (!/^[+\d\s().-]+$/.test(cleanPhone) ||
+        cleanPhone.replace(/\D/g, '').length < 6 ||
+        cleanPhone.replace(/\D/g, '').length > 16)
+    ) {
+      onNotify('Inserisci un numero di telefono valido (es. +39 340 123 4567).');
+      return;
+    }
+    if (canEditOwnerAccountFields && cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      onNotify('Inserisci un indirizzo email valido.');
+      return;
+    }
     try {
       setSaving(true);
+      if (canEditOwnerAccountFields && cleanEmail && cleanEmail !== (bundle.email || '').trim()) {
+        await studentProfileAdapter.saveStudentEmail(
+          bundle.userId,
+          viewerUserId,
+          viewerRole,
+          cleanEmail
+        );
+        if (onEmailSaved) {
+          await onEmailSaved(cleanEmail);
+        }
+      }
       await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
-        ...bundle.details,
-        phone
+        phone: cleanPhone
       });
+      emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       setEditingSection(null);
       onNotify('Contatti studente aggiornati');
@@ -185,7 +247,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
   const openNewFamilyForm = () => {
     setEditingFamilyId('NEW');
     setFamFirstName('');
-    setFamLastName(bundle.lastName || '');
+    setFamLastName(cleanLastValue(bundle.lastName));
     setFamRelationType('GENITORE');
     setFamRelationLabel('');
     setFamPhone('');
@@ -218,6 +280,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
         email: famEmail,
         isPrimary: famPrimary
       });
+      emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       setEditingFamilyId(null);
       onNotify('Referente familiare salvato');
@@ -233,6 +296,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
     try {
       setSaving(true);
       await studentProfileAdapter.deleteFamilyContact(bundle.userId, viewerUserId, viewerRole, contactId);
+      emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       onNotify('Referente familiare rimosso');
     } catch (err: any) {
@@ -255,6 +319,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
         medicalNotes,
         importantNotes
       });
+      emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       setEditingSection(null);
       setConfirmSensitiveSave(false);
@@ -496,17 +561,27 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
                 <InputField
                   label="Numero di telefono"
                   type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
                   placeholder="+39 340 000 0000"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                 />
                 <InputField
-                  label="Email account"
+                  label="Email studente"
                   type="email"
-                  value={bundle.email}
-                  disabled
-                  hint="L'email principale corrisponde alle credenziali di accesso."
-                  className="bg-slate-50 text-slate-500"
+                  inputMode="email"
+                  autoComplete="email"
+                  value={canEditOwnerAccountFields ? email : bundle.email}
+                  onChange={canEditOwnerAccountFields ? (e) => setEmail(e.target.value) : undefined}
+                  disabled={!canEditOwnerAccountFields}
+                  placeholder="nome@studente.it"
+                  hint={
+                    canEditOwnerAccountFields
+                      ? 'Puoi aggiornare il tuo indirizzo email di contatto.'
+                      : 'Solo lo studente può modificare l\'email del proprio account.'
+                  }
+                  className={!canEditOwnerAccountFields ? 'bg-slate-50 text-slate-500' : undefined}
                 />
                 <div className="flex items-center justify-end gap-2 pt-1">
                   <Button variant="ghost" size="sm" type="button" onClick={() => setEditingSection(null)}>

@@ -15,6 +15,23 @@ export interface CompletionCheckInput {
   sensitiveInfo?: Partial<StudentSensitiveInfo> | null;
 }
 
+export function isPlaceholderFirstName(firstName?: string | null): boolean {
+  const normalized = (firstName || '').trim().toLowerCase();
+  return !normalized || normalized === 'studente';
+}
+
+export function isPlaceholderLastName(lastName?: string | null): boolean {
+  const normalized = (lastName || '').trim().toLowerCase();
+  return !normalized || normalized === 'classhub';
+}
+
+export function hasValidStudentIdentity(
+  firstName?: string | null,
+  lastName?: string | null
+): boolean {
+  return !isPlaceholderFirstName(firstName) && !isPlaceholderLastName(lastName);
+}
+
 /**
  * Computes transparent profile completion metrics.
  * Sensitive medical/allergy info is intentionally OPTIONAL and never counted as missing
@@ -31,13 +48,13 @@ export function calculateProfileCompletion(input: CompletionCheckInput): Profile
       key: 'firstName',
       label: 'Nome',
       section: 'identity',
-      satisfied: Boolean(input.firstName && input.firstName.trim().length > 0)
+      satisfied: !isPlaceholderFirstName(input.firstName)
     },
     {
       key: 'lastName',
       label: 'Cognome',
       section: 'identity',
-      satisfied: Boolean(input.lastName && input.lastName.trim().length > 0)
+      satisfied: !isPlaceholderLastName(input.lastName)
     },
     {
       key: 'email',
@@ -113,9 +130,9 @@ export function calculateProfileCompletion(input: CompletionCheckInput): Profile
 export type ProfileModuleStep = 1 | 2 | 3 | 4 | 5;
 
 export function getFirstIncompleteModuleStep(input: CompletionCheckInput): ProfileModuleStep {
-  if (!input.firstName?.trim() || !input.lastName?.trim()) return 1;
+  if (!hasValidStudentIdentity(input.firstName, input.lastName)) return 1;
   if (!input.details?.birthDate?.trim() || !input.details?.birthPlace?.trim()) return 2;
-  if (!input.details?.phone || input.details.phone.trim().length < 5) return 3;
+  if (!input.email?.trim() || !input.details?.phone || input.details.phone.trim().length < 5) return 3;
   const hasFamily = Boolean(
     input.familyContacts &&
       input.familyContacts.some(

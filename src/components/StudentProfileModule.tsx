@@ -1,9 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
   Edit3,
   Lock,
@@ -21,20 +22,25 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   FamilyRelationType,
   StudentFamilyContact,
+  StudentPersonalDetails,
   StudentProfileBundle,
   UserRole
 } from '../types';
-import { isValidUUID, studentProfileAdapter } from '../services/adapters';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { studentProfileAdapter } from '../services/adapters';
 import {
   calculateProfileCompletion,
   formatRelationDisplay,
   getFirstIncompleteModuleStep,
-  isProfileLocallyCompleted,
+  hasValidStudentIdentity,
+  isPlaceholderFirstName,
+  isPlaceholderLastName,
   markProfileLocallyCompleted,
   ProfileModuleStep
 } from '../utils/profileCompletion';
-import { emitProfileCompletedEvent } from '../utils/adminProfileNotifications';
+import {
+  emitProfileCompletedEvent,
+  emitProfileUpdatedEvent
+} from '../utils/adminProfileNotifications';
 import { PREDEFINED_AVATARS, ROLE_LABELS } from '../utils/theme';
 import { AvatarIcon } from './AvatarIcon';
 import {
@@ -58,6 +64,7 @@ interface StudentProfileModuleProps {
   mandatory?: boolean;
   onRefreshProfile: () => Promise<void> | void;
   onIdentitySaved?: (firstName: string, lastName: string, avatarId?: string) => Promise<void> | void;
+  onEmailSaved?: (email: string) => Promise<void> | void;
   onClose: () => void;
   onCompleted: () => void;
   onNotify: (message: string) => void;
@@ -110,6 +117,14 @@ function isValidEmailInput(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
 }
 
+function cleanFirstNameValue(value?: string | null): string {
+  return isPlaceholderFirstName(value) ? '' : (value || '').trim();
+}
+
+function cleanLastNameValue(value?: string | null): string {
+  return isPlaceholderLastName(value) ? '' : (value || '').trim();
+}
+
 export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   bundle,
   viewerUserId,
@@ -118,6 +133,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   mandatory = false,
   onRefreshProfile,
   onIdentitySaved,
+  onEmailSaved,
   onClose,
   onCompleted,
   onNotify
@@ -126,10 +142,13 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   const [saving, setSaving] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
 
-  // Step 1 — Identity (pre-populated from account)
-  const [firstName, setFirstName] = useState(bundle.firstName);
-  const [lastName, setLastName] = useState(bundle.lastName);
-  const [avatarId, setAvatarId] = useState(bundle.avatarId);
+  const bundleHasSavedIdentity = hasValidStudentIdentity(bundle.firstName, bundle.lastName);
+
+  // Step 1 — Identity (pre-populated from account without placeholders)
+  const [firstName, setFirstName] = useState(() => cleanFirstNameValue(bundle.firstName));
+  const [lastName, setLastName] = useState(() => cleanLastNameValue(bundle.lastName));
+  const [avatarId, setAvatarId] = useState(bundle.avatarId || 'avatar-blue');
+  const [editingIdentity, setEditingIdentity] = useState(!bundleHasSavedIdentity);
 
   // Step 2 — Dati Anagrafici
   const [birthDate, setBirthDate] = useState(bundle.details.birthDate || '');
@@ -145,7 +164,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   const [showFamilyForm, setShowFamilyForm] = useState((bundle.familyContacts || []).length === 0);
   const [editingFamilyId, setEditingFamilyId] = useState<string | null>(null);
   const [famFirstName, setFamFirstName] = useState('');
-  const [famLastName, setFamLastName] = useState(bundle.lastName || '');
+  const [famLastName, setFamLastName] = useState(() => cleanLastNameValue(bundle.lastName));
   const [famRelationType, setFamRelationType] = useState<FamilyRelationType>('GENITORE');
   const [famRelationLabel, setFamRelationLabel] = useState('');
   const [famPhone, setFamPhone] = useState('');
@@ -158,23 +177,48 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   const [importantNotes, setImportantNotes] = useState(bundle.sensitiveInfo?.importantNotes || '');
   const [confirmSensitiveConsent, setConfirmSensitiveConsent] = useState(false);
 
-  // Sync external bundle updates only when switching user or when new bundle arrives
+  const prevUserIdRef = useRef<string>(bundle.userId);
+
+  // Sync external bundle updates ONLY when switching users or populating previously empty fields
+  // (Never wipe user's active edits while navigating or adding family contacts!)
   useEffect(() => {
-    setFirstName(bundle.firstName);
-    setLastName(bundle.lastName);
-    setAvatarId(bundle.avatarId);
-    setEmail(bundle.email || '');
-    setBirthDate(bundle.details.birthDate || '');
-    setBirthPlace(bundle.details.birthPlace || '');
-    setResidenceCity(bundle.details.residenceCity || '');
-    setPhone(bundle.details.phone || '');
-    setAllergies(bundle.sensitiveInfo?.allergies || '');
-    setMedicalNotes(bundle.sensitiveInfo?.medicalNotes || '');
-    setImportantNotes(bundle.sensitiveInfo?.importantNotes || '');
-    if (bundle.familyContacts && bundle.familyContacts.length > 0) {
-      setFamilyContacts(bundle.familyContacts);
+    const cleanBundleFirst = cleanFirstNameValue(bundle.firstName);
+    const cleanBundleLast = cleanLastNameValue(bundle.lastName);
+    const hasIdentity = hasValidStudentIdentity(bundle.firstName, bundle.lastName);
+
+    if (prevUserIdRef.current !== bundle.userId) {
+      prevUserIdRef.current = bundle.userId;
+      setFirstName(cleanBundleFirst);
+      setLastName(cleanBundleLast);
+      setAvatarId(bundle.avatarId || 'avatar-blue');
+      setEditingIdentity(!hasIdentity);
+      setEmail(bundle.email || '');
+      setBirthDate(bundle.details.birthDate || '');
+      setBirthPlace(bundle.details.birthPlace || '');
+      setResidenceCity(bundle.details.residenceCity || '');
+      setPhone(bundle.details.phone || '');
+      setAllergies(bundle.sensitiveInfo?.allergies || '');
+      setMedicalNotes(bundle.sensitiveInfo?.medicalNotes || '');
+      setImportantNotes(bundle.sensitiveInfo?.importantNotes || '');
+      setFamilyContacts(bundle.familyContacts || []);
+      setShowFamilyForm((bundle.familyContacts || []).length === 0);
+      return;
     }
-  }, [bundle.userId, bundle.familyContacts]);
+
+    setFamilyContacts(bundle.familyContacts || []);
+    setFirstName((prev) => (prev.trim() ? prev : cleanBundleFirst));
+    setLastName((prev) => (prev.trim() ? prev : cleanBundleLast));
+    setEmail((prev) => (prev.trim() ? prev : bundle.email || ''));
+    setBirthDate((prev) => (prev.trim() ? prev : bundle.details.birthDate || ''));
+    setBirthPlace((prev) => (prev.trim() ? prev : bundle.details.birthPlace || ''));
+    setResidenceCity((prev) => (prev.trim() ? prev : bundle.details.residenceCity || ''));
+    setPhone((prev) => (prev.trim() ? prev : bundle.details.phone || ''));
+    if (bundle.sensitiveInfo) {
+      setAllergies((prev) => (prev.trim() ? prev : bundle.sensitiveInfo?.allergies || ''));
+      setMedicalNotes((prev) => (prev.trim() ? prev : bundle.sensitiveInfo?.medicalNotes || ''));
+      setImportantNotes((prev) => (prev.trim() ? prev : bundle.sensitiveInfo?.importantNotes || ''));
+    }
+  }, [bundle]);
 
   const liveCompletion = useMemo(() => {
     return calculateProfileCompletion({
@@ -232,24 +276,36 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
     setStepError(null);
 
     if (targetStep === 1) {
-      if (!firstName.trim()) {
+      const cleanFirst = firstName.trim();
+      const cleanLast = lastName.trim();
+      if (!cleanFirst || isPlaceholderFirstName(cleanFirst)) {
         setStepError('Inserisci il tuo nome per continuare.');
         return false;
       }
-      if (mandatory && !lastName.trim()) {
+      if (mandatory && (!cleanLast || isPlaceholderLastName(cleanLast))) {
         setStepError('Inserisci anche il tuo cognome per continuare.');
         return false;
       }
-      await studentProfileAdapter.saveStudentIdentity(
-        bundle.userId,
-        viewerUserId,
-        viewerRole,
-        { firstName: firstName.trim(), lastName: lastName.trim(), avatarId }
-      );
-      if (onIdentitySaved) {
-        await onIdentitySaved(firstName.trim(), lastName.trim(), avatarId);
+
+      const identityChanged =
+        cleanFirst !== cleanFirstNameValue(bundle.firstName) ||
+        cleanLast !== cleanLastNameValue(bundle.lastName) ||
+        avatarId !== (bundle.avatarId || 'avatar-blue');
+
+      if (identityChanged) {
+        await studentProfileAdapter.saveStudentIdentity(
+          bundle.userId,
+          viewerUserId,
+          viewerRole,
+          { firstName: cleanFirst, lastName: cleanLast, avatarId }
+        );
+        if (onIdentitySaved) {
+          await onIdentitySaved(cleanFirst, cleanLast, avatarId);
+        }
+        emitProfileUpdatedEvent(bundle.userId);
+        await onRefreshProfile();
       }
-      await onRefreshProfile();
+      setEditingIdentity(false);
       return true;
     }
 
@@ -269,44 +325,54 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         setStepError('Inserisci il tuo luogo di nascita per continuare.');
         return false;
       }
+      // Pass only anagrafica fields so phone & other fields are preserved non-destructively
       await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
-        ...bundle.details,
-        birthDate: birthDate || undefined,
-        birthPlace: birthPlace.trim() || undefined,
-        residenceCity: residenceCity.trim() || undefined,
-        phone: phone.trim() || bundle.details.phone
+        birthDate: birthDate.trim(),
+        birthPlace: birthPlace.trim(),
+        residenceCity: residenceCity.trim()
       });
+      emitProfileUpdatedEvent(bundle.userId);
       await onRefreshProfile();
       return true;
     }
 
     if (targetStep === 3) {
-      if (mandatory && !email.trim()) {
+      const cleanEmail = email.trim();
+      const cleanPhone = phone.trim();
+      if (mandatory && !cleanEmail) {
         setStepError('Inserisci un indirizzo email valido per continuare.');
         return false;
       }
-      if (email.trim() && !isValidEmailInput(email)) {
+      if (cleanEmail && !isValidEmailInput(cleanEmail)) {
         setStepError('L\'indirizzo email inserito non è valido.');
         return false;
       }
-      if (mandatory && (!phone.trim() || phone.trim().replace(/\D/g, '').length < 6)) {
+      if (mandatory && (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 6)) {
         setStepError('Inserisci un numero di telefono valido per continuare.');
         return false;
       }
-      if (phone.trim() && !isValidPhoneInput(phone)) {
+      if (cleanPhone && !isValidPhoneInput(cleanPhone)) {
         setStepError('Inserisci un numero di telefono valido (es. +39 340 123 4567).');
         return false;
       }
-      if (email.trim() && email.trim() !== bundle.email && isSupabaseConfigured && supabase && isValidUUID(bundle.userId)) {
-        await supabase.from('profiles').update({ email: email.trim() }).eq('id', bundle.userId);
+
+      if (cleanEmail && cleanEmail !== (bundle.email || '').trim()) {
+        await studentProfileAdapter.saveStudentEmail(
+          bundle.userId,
+          viewerUserId,
+          viewerRole,
+          cleanEmail
+        );
+        if (onEmailSaved) {
+          await onEmailSaved(cleanEmail);
+        }
       }
+
+      // Pass only phone so anagrafica fields are preserved non-destructively
       await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
-        ...bundle.details,
-        birthDate: birthDate || bundle.details.birthDate,
-        birthPlace: birthPlace.trim() || bundle.details.birthPlace,
-        residenceCity: residenceCity.trim() || bundle.details.residenceCity,
-        phone: phone.trim() || undefined
+        phone: cleanPhone
       });
+      emitProfileUpdatedEvent(bundle.userId);
       await onRefreshProfile();
       return true;
     }
@@ -343,6 +409,41 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         return false;
       }
 
+      const cleanFirst = firstName.trim();
+      const cleanLast = lastName.trim();
+      const cleanEmail = email.trim();
+
+      // Sync any edited identity / email from earlier steps before final completion
+      if (
+        cleanFirst &&
+        !isPlaceholderFirstName(cleanFirst) &&
+        (cleanFirst !== cleanFirstNameValue(bundle.firstName) ||
+          cleanLast !== cleanLastNameValue(bundle.lastName) ||
+          avatarId !== (bundle.avatarId || 'avatar-blue'))
+      ) {
+        await studentProfileAdapter.saveStudentIdentity(
+          bundle.userId,
+          viewerUserId,
+          viewerRole,
+          { firstName: cleanFirst, lastName: cleanLast, avatarId }
+        );
+        if (onIdentitySaved) {
+          await onIdentitySaved(cleanFirst, cleanLast, avatarId);
+        }
+      }
+
+      if (cleanEmail && isValidEmailInput(cleanEmail) && cleanEmail !== (bundle.email || '').trim()) {
+        await studentProfileAdapter.saveStudentEmail(
+          bundle.userId,
+          viewerUserId,
+          viewerRole,
+          cleanEmail
+        );
+        if (onEmailSaved) {
+          await onEmailSaved(cleanEmail);
+        }
+      }
+
       if (hasSensitiveDraft || sensitiveChanged) {
         await studentProfileAdapter.saveSensitiveInfo(bundle.userId, viewerUserId, viewerRole, {
           allergies: allergies.trim() || undefined,
@@ -351,28 +452,34 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         });
       }
 
+      const effectiveBirthDate = birthDate.trim() || bundle.details.birthDate || '';
+      const effectiveBirthPlace = birthPlace.trim() || bundle.details.birthPlace || '';
+      const effectiveResidence = residenceCity.trim() || bundle.details.residenceCity || '';
+      const effectivePhone = phone.trim() || bundle.details.phone || '';
+      const effectiveEmail = cleanEmail || bundle.email || '';
+
       const finalCheck = calculateProfileCompletion({
-        firstName,
-        lastName,
-        email,
+        firstName: cleanFirst,
+        lastName: cleanLast,
+        email: effectiveEmail,
         details: {
-          birthDate: birthDate || bundle.details.birthDate,
-          birthPlace: birthPlace.trim() || bundle.details.birthPlace,
-          phone: phone.trim() || bundle.details.phone,
-          residenceCity: residenceCity.trim() || bundle.details.residenceCity
+          birthDate: effectiveBirthDate,
+          birthPlace: effectiveBirthPlace,
+          phone: effectivePhone,
+          residenceCity: effectiveResidence
         },
         familyContacts
       });
 
       if (mandatory && finalCheck.percentage < 100) {
         const missingStep = getFirstIncompleteModuleStep({
-          firstName,
-          lastName,
-          email,
+          firstName: cleanFirst,
+          lastName: cleanLast,
+          email: effectiveEmail,
           details: {
-            birthDate: birthDate || bundle.details.birthDate,
-            birthPlace: birthPlace.trim() || bundle.details.birthPlace,
-            phone: phone.trim() || bundle.details.phone
+            birthDate: effectiveBirthDate,
+            birthPlace: effectiveBirthPlace,
+            phone: effectivePhone
           },
           familyContacts
         });
@@ -383,17 +490,26 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         return false;
       }
 
-      // Persist all details + final completion timestamp so Admin immediately receives the completed profile
-      await studentProfileAdapter.markProfileCompleted(bundle.userId, viewerUserId, viewerRole, {
-        ...bundle.details,
-        birthDate: birthDate || bundle.details.birthDate,
-        birthPlace: birthPlace.trim() || bundle.details.birthPlace,
-        residenceCity: residenceCity.trim() || bundle.details.residenceCity,
-        phone: phone.trim() || bundle.details.phone
-      });
-      markProfileLocallyCompleted(bundle.userId);
-      await onRefreshProfile();
+      const detailsPatch: Partial<StudentPersonalDetails> = {};
+      if (effectiveBirthDate) detailsPatch.birthDate = effectiveBirthDate;
+      if (effectiveBirthPlace) detailsPatch.birthPlace = effectiveBirthPlace;
+      if (residenceCity.trim() || bundle.details.residenceCity) {
+        detailsPatch.residenceCity = residenceCity.trim();
+      }
+      if (effectivePhone) detailsPatch.phone = effectivePhone;
+
+      await studentProfileAdapter.markProfileCompleted(
+        bundle.userId,
+        viewerUserId,
+        viewerRole,
+        detailsPatch
+      );
+      if (finalCheck.percentage >= 100) {
+        markProfileLocallyCompleted(bundle.userId, bundle.classId);
+      }
+      emitProfileUpdatedEvent(bundle.userId);
       emitProfileCompletedEvent(bundle.userId);
+      await onRefreshProfile();
       return true;
     }
 
@@ -430,14 +546,15 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
       isPrimary: famPrimary
     });
     setFamilyContacts((prev) => {
-      const idx = prev.findIndex((c) => c.id === saved.id);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = saved;
-        return copy;
+      const next = prev.some((c) => c.id === saved.id)
+        ? prev.map((c) => (c.id === saved.id ? saved : c))
+        : [...prev, saved];
+      if (saved.isPrimary) {
+        return next.map((c) => (c.id === saved.id ? c : { ...c, isPrimary: false }));
       }
-      return [...prev, saved];
+      return next;
     });
+    emitProfileUpdatedEvent(bundle.userId);
     await onRefreshProfile();
     resetFamilyForm(false);
     onNotify(editingFamilyId ? 'Referente aggiornato' : 'Referente aggiunto');
@@ -467,6 +584,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         contactId
       );
       setFamilyContacts((prev) => prev.filter((c) => c.id !== contactId));
+      emitProfileUpdatedEvent(bundle.userId);
       await onRefreshProfile();
       onNotify('Referente rimosso');
     } catch (err: any) {
@@ -512,6 +630,40 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   const handleSaveAndExit = async () => {
     try {
       setSaving(true);
+      if (mandatory) {
+        // Best-effort draft save of valid non-empty fields before dismissing the initial prompt
+        const cleanFirst = firstName.trim();
+        const cleanLast = lastName.trim();
+        if (cleanFirst && !isPlaceholderFirstName(cleanFirst)) {
+          await studentProfileAdapter
+            .saveStudentIdentity(bundle.userId, viewerUserId, viewerRole, {
+              firstName: cleanFirst,
+              lastName: cleanLast,
+              avatarId
+            })
+            .catch(() => {});
+        }
+        const detailsDraft: Partial<StudentPersonalDetails> = {};
+        if (birthDate.trim()) detailsDraft.birthDate = birthDate.trim();
+        if (birthPlace.trim()) detailsDraft.birthPlace = birthPlace.trim();
+        if (residenceCity.trim()) detailsDraft.residenceCity = residenceCity.trim();
+        if (phone.trim() && isValidPhoneInput(phone)) detailsDraft.phone = phone.trim();
+        if (Object.keys(detailsDraft).length > 0) {
+          await studentProfileAdapter
+            .saveStudentDetails(bundle.userId, viewerUserId, viewerRole, detailsDraft)
+            .catch(() => {});
+        }
+        if (email.trim() && isValidEmailInput(email) && email.trim() !== (bundle.email || '').trim()) {
+          await studentProfileAdapter
+            .saveStudentEmail(bundle.userId, viewerUserId, viewerRole, email.trim())
+            .catch(() => {});
+        }
+        emitProfileUpdatedEvent(bundle.userId);
+        await onRefreshProfile();
+        onClose();
+        return;
+      }
+
       const ok = await persistCurrentStep(step);
       if (!ok) return;
       onNotify('Bozza del profilo salvata');
@@ -523,17 +675,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
     }
   };
 
-  const isStepSatisfied = (id: ProfileModuleStep): boolean => {
-    if (id === 1) return Boolean(firstName.trim() && lastName.trim());
-    if (id === 2) return Boolean(birthDate && birthPlace.trim());
-    if (id === 3) return Boolean((email.trim() || bundle.email) && phone.trim().length >= 5);
-    if (id === 4) {
-      return familyContacts.some(
-        (c) => c.firstName.trim().length > 0 && (c.phone.trim().length >= 5 || c.email.trim().length >= 5)
-      );
-    }
-    return false;
-  };
+  const canSkipStep1Inputs = hasValidStudentIdentity(bundle.firstName, bundle.lastName) && !editingIdentity;
 
   return (
     <div className="space-y-5">
@@ -637,36 +779,85 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
             {/* STEP 1 — IDENTITÀ */}
             {step === 1 && (
               <div className="space-y-5">
-                <div className="rounded-xl bg-[#F7F8FA] border border-slate-200/80 p-4 flex items-center gap-3.5">
-                  <AvatarIcon avatarId={avatarId} size="md" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 truncate">
-                      {firstName || 'Nome'} {lastName}
-                    </p>
-                    <p className="text-xs text-slate-500 truncate">
-                      {bundle.className || 'Classe attiva'} · {roleMeta.title}
-                    </p>
+                <div className="rounded-xl bg-[#F7F8FA] border border-slate-200/80 p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <AvatarIcon avatarId={avatarId} size="md" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 truncate">
+                        {firstName || 'Nome non inserito'} {lastName}
+                      </p>
+                      <p className="text-xs text-slate-500 truncate">
+                        {bundle.className || 'Classe attiva'} · {roleMeta.title}
+                      </p>
+                    </div>
                   </div>
+
+                  {canSkipStep1Inputs && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-lg">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Dati già salvati</span>
+                    </span>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>*]:min-w-0">
-                  <InputField
-                    label="Nome *"
-                    value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    placeholder="Es. Paolo"
-                    autoComplete="given-name"
-                    required
-                  />
-                  <InputField
-                    label={mandatory ? 'Cognome *' : 'Cognome'}
-                    value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    placeholder="Es. Cusimano"
-                    autoComplete="family-name"
-                    required={mandatory}
-                  />
-                </div>
+                {canSkipStep1Inputs ? (
+                  <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold text-slate-900">
+                        Nome e cognome già sincronizzati ({firstName} {lastName})
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        Non è necessario cancellarli o reinserirli: puoi procedere direttamente al passaggio successivo.
+                      </p>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      icon={<Edit3 className="w-3.5 h-3.5" />}
+                      onClick={() => setEditingIdentity(true)}
+                      className="shrink-0"
+                    >
+                      Modifica nome o cognome
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>*]:min-w-0">
+                      <InputField
+                        label="Nome *"
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        placeholder="Es. Paolo"
+                        autoComplete="given-name"
+                        required
+                      />
+                      <InputField
+                        label={mandatory ? 'Cognome *' : 'Cognome'}
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        placeholder="Es. Cusimano"
+                        autoComplete="family-name"
+                        required={mandatory}
+                      />
+                    </div>
+                    {hasValidStudentIdentity(bundle.firstName, bundle.lastName) && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFirstName(cleanFirstNameValue(bundle.firstName));
+                            setLastName(cleanLastNameValue(bundle.lastName));
+                            setEditingIdentity(false);
+                          }}
+                          className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                        >
+                          Ripristina e mantieni nome salvato
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <span className="block text-xs font-semibold text-slate-700">

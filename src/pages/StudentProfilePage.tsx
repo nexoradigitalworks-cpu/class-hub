@@ -10,6 +10,7 @@ import {
 import { downloadAppleCalendarIcs } from '../utils/appleCalendar';
 import {
   getFirstIncompleteModuleStep,
+  markProfileLocallyCompleted,
   ProfileModuleStep
 } from '../utils/profileCompletion';
 import { StudentProfileSections } from '../components/StudentProfileSections';
@@ -42,8 +43,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
     profile,
     currentClass,
     effectiveRole,
-    updateProfileName,
-    updateProfileAvatar
+    refreshUserProfile
   } = useAuth();
 
   const [bundle, setBundle] = useState<StudentProfileBundle | null>(null);
@@ -72,16 +72,42 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
         profile.activeClassId || profile.classId,
         currentClass?.name || profile.className
       );
+      if (data.completion.percentage >= 100) {
+        markProfileLocallyCompleted(profile.uid, profile.activeClassId || profile.classId);
+      }
       setBundle(data);
     } catch (err: any) {
       setError(err?.message || 'Impossibile caricare il profilo studente.');
     } finally {
       setLoading(false);
     }
-  }, [profile?.uid, profile?.activeClassId, profile?.classId, profile?.className, currentClass?.name, effectiveRole]);
+  }, [
+    profile?.uid,
+    profile?.firstName,
+    profile?.lastName,
+    profile?.email,
+    profile?.avatarId,
+    profile?.activeClassId,
+    profile?.classId,
+    profile?.className,
+    currentClass?.name,
+    effectiveRole
+  ]);
 
   useEffect(() => {
     loadProfile();
+  }, [loadProfile]);
+
+  useEffect(() => {
+    const handleSync = () => {
+      loadProfile();
+    };
+    window.addEventListener('classhub-profile-updated', handleSync);
+    window.addEventListener('classhub-profile-completed', handleSync);
+    return () => {
+      window.removeEventListener('classhub-profile-updated', handleSync);
+      window.removeEventListener('classhub-profile-completed', handleSync);
+    };
   }, [loadProfile]);
 
   useEffect(() => {
@@ -100,11 +126,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
     setIsModuleOpen(true);
   };
 
-  const handleIdentitySaved = async (firstName: string, lastName: string, avatarId?: string) => {
-    await updateProfileName(firstName, lastName);
-    if (avatarId && avatarId !== profile?.avatarId) {
-      await updateProfileAvatar(avatarId);
-    }
+  const handleAuthContextSync = async () => {
+    await refreshUserProfile();
   };
 
   const handleExportAppleCalendar = async () => {
@@ -193,7 +216,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
             await loadProfile();
             await onProfileSynced?.();
           }}
-          onIdentitySaved={handleIdentitySaved}
+          onIdentitySaved={handleAuthContextSync}
+          onEmailSaved={handleAuthContextSync}
           onClose={() => setIsModuleOpen(false)}
           onCompleted={async () => {
             await loadProfile();
@@ -220,7 +244,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
               await loadProfile();
               await onProfileSynced?.();
             }}
-            onIdentitySaved={handleIdentitySaved}
+            onIdentitySaved={handleAuthContextSync}
+            onEmailSaved={handleAuthContextSync}
             onOpenModuleAtStep={(step) => openModuleAt(step)}
             onNotify={showToast}
           />

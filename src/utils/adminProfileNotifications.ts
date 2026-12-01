@@ -67,3 +67,11 @@ export function emitProfileCompletedEvent(userId: string): void {
     );
   }
 }
+
+export function emitProfileUpdatedEvent(userId: string): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('classhub-profile-updated', { detail: { userId } })
+    );
+  }
+}

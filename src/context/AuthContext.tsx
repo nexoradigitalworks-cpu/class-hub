@@ -4,6 +4,8 @@ import { localStore, PRESET_USERS } from '../services/dataStore';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { authAdapter, classAdapter, isValidUUID } from '../services/adapters';
 import { logger } from '../utils/logger';
+import { emitProfileUpdatedEvent } from '../utils/adminProfileNotifications';
+import { isPlaceholderFirstName } from '../utils/profileCompletion';
 
 interface AuthContextType {
   currentUser: { uid: string; email: string; displayName?: string } | null;
@@ -31,6 +33,7 @@ interface AuthContextType {
   updateUserRole: (targetUid: string, newRole: UserRole) => Promise<void>;
   updateProfileAvatar: (avatarId: string) => Promise<void>;
   updateProfileName: (firstName: string, lastName: string) => Promise<void>;
+  refreshUserProfile: () => Promise<void>;
   leaveClass: () => Promise<void>;
 }
 
@@ -111,11 +114,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           className: activeClassObj?.name || null
         };
 
+        localStore.cacheUserSilent(enrichedProfile);
         setProfile(enrichedProfile);
         setCurrentUser({
           uid: user.uid,
           email: user.email,
-          displayName: `${user.firstName} ${user.lastName}`
+          displayName: `${user.firstName} ${user.lastName}`.trim()
         });
         setCurrentClass(activeClassObj);
         setAllMembers(membersList);
@@ -396,10 +400,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    // Auto-create local account for new email (Local Fallback)
+    // Auto-create local account for new email (Local Fallback - avoid placeholder strings)
     const nameParts = cleanEmail.split('@')[0].split('.');
-    const firstName = nameParts[0] ? nameParts[0].charAt(0).toUpperCase() + nameParts[0].slice(1) : 'Studente';
-    const lastName = nameParts[1] ? nameParts[1].charAt(0).toUpperCase() + nameParts[1].slice(1) : 'ClassHub';
+    const firstName = nameParts[0] ? nameParts[0].charAt(0).toUpperCase() + nameParts[0].slice(1) : '';
+    const lastName = nameParts[1] ? nameParts[1].charAt(0).toUpperCase() + nameParts[1].slice(1) : '';
     const newUid = 'usr-' + Date.now();
 
     const newProfile: UserProfile = {
@@ -455,6 +459,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (data.user) {
+        const cleanFirst = firstName.trim();
+        const cleanLast = lastName.trim();
+        const resolvedAvatar = avatarId || 'avatar-blue';
+
+        // Ensure profiles row exists immediately with exact registered identity & email
+        await supabase
+          .from('profiles')
+          .upsert({
+            id: data.user.id,
+            first_name: cleanFirst || 'Studente',
+            last_name: cleanLast,
+            email: cleanEmail,
+            avatar_id: resolvedAvatar,
+            updated_at: new Date().toISOString()
+          })
+          .then(() => {});
+
+        localStore.cacheUserSilent({
+          uid: data.user.id,
+          firstName: cleanFirst,
+          lastName: cleanLast,
+          email: cleanEmail,
+          role: 'STUDENT',
+          avatarId: resolvedAvatar,
+          classId: null,
+          activeClassId: null,
+          className: null,
+          createdAt: new Date().toISOString()
+        });
+
         localStorage.setItem(SESSION_KEY, data.user.id);
         await reloadUserData(data.user.id);
         return { needsEmailConfirmation: false };
@@ -693,20 +727,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isSupabaseConfigured && supabase && isValidUUID(profile.uid)) {
       await authAdapter.updateProfileAvatar(profile.uid, avatarId);
       await reloadUserData(profile.uid);
+      emitProfileUpdatedEvent(profile.uid);
       return;
     }
 
     // Local Fallback
-    const updatedProfile: UserProfile = { ...profile, avatarId };
-    localStore.saveUser(updatedProfile);
+    localStore.updateProfile(profile.uid, { avatarId });
     await reloadUserData(profile.uid);
+    emitProfileUpdatedEvent(profile.uid);
   };
 
   // Update Profile Name
   const updateProfileName = async (firstName: string, lastName: string) => {
     if (!profile) return;
-    const cleanFn = firstName.trim() || profile.firstName;
+    const cleanFn = firstName.trim();
     const ln = lastName.trim();
+
+    if (!cleanFn || isPlaceholderFirstName(cleanFn)) {
+      throw new Error('Inserisci un nome valido per salvare.');
+    }
 
     if (isSupabaseConfigured && supabase && isValidUUID(profile.uid)) {
       await authAdapter.saveProfile({
@@ -715,14 +754,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         lastName: ln
       });
       await reloadUserData(profile.uid);
+      emitProfileUpdatedEvent(profile.uid);
       return;
     }
 
     // Local Fallback
-    const updatedProfile: UserProfile = { ...profile, firstName: cleanFn, lastName: ln };
-    localStore.saveUser(updatedProfile);
+    localStore.updateProfile(profile.uid, { firstName: cleanFn, lastName: ln });
     await reloadUserData(profile.uid);
+    emitProfileUpdatedEvent(profile.uid);
   };
+
+  const refreshUserProfile = useCallback(async () => {
+    const targetUid = profile?.uid || currentUser?.uid || localStorage.getItem(SESSION_KEY);
+    if (targetUid) {
+      await reloadUserData(targetUid);
+    }
+  }, [profile?.uid, currentUser?.uid, reloadUserData]);
 
   // Leave Class
   const leaveClass = async () => {
@@ -797,6 +844,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     updateUserRole,
     updateProfileAvatar,
     updateProfileName,
+    refreshUserProfile,
     leaveClass
   }), [
     currentUser,
@@ -811,7 +859,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     effectiveRole,
     activeClassId,
     isDeveloperModeActive,
-    developerSimulationRole
+    developerSimulationRole,
+    refreshUserProfile
   ]);
 
   return (
