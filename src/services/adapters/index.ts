@@ -2083,6 +2083,18 @@ function assertCanAccessStudentProfile(
   throw new Error('Accesso negato: puoi consultare o modificare solo il tuo profilo studente.');
 }
 
+function isSchemaCacheError(err: any): boolean {
+  if (!err) return false;
+  const msg = (err.message || JSON.stringify(err)).toLowerCase();
+  return (
+    msg.includes('schema cache') ||
+    msg.includes('could not find the table') ||
+    msg.includes('pgrst204') ||
+    msg.includes('relation') ||
+    msg.includes('does not exist')
+  );
+}
+
 function mapFamilyRow(r: any): StudentFamilyContact {
   return {
     id: r.id,
@@ -2167,6 +2179,44 @@ export const studentProfileAdapter = {
         supabase!.from('student_sensitive_info').select('*').eq('user_id', targetUserId).maybeSingle()
       ]);
 
+      if (
+        isSchemaCacheError(detailsRes.error) ||
+        isSchemaCacheError(familyRes.error) ||
+        isSchemaCacheError(sensitiveRes.error)
+      ) {
+        const user = localStore.getUser(targetUserId);
+        const details = localStore.getStudentPersonalDetails(targetUserId);
+        const familyContacts = localStore.getStudentFamilyContacts(targetUserId);
+        const sensitiveInfo = localStore.getStudentSensitiveInfo(targetUserId);
+        const firstName = baseRes.data?.first_name || user?.firstName || 'Studente';
+        const lastName = baseRes.data?.last_name || user?.lastName || '';
+        const email = baseRes.data?.email || user?.email || '';
+        const completion = calculateProfileCompletion({
+          firstName,
+          lastName,
+          email,
+          details,
+          familyContacts,
+          sensitiveInfo
+        });
+
+        return {
+          userId: targetUserId,
+          firstName,
+          lastName,
+          fullName: `${firstName} ${lastName}`.trim(),
+          email,
+          avatarId: baseRes.data?.avatar_id || user?.avatarId || 'avatar-blue',
+          role: ((memberRes as any)?.data?.role as UserRole) || user?.role || 'STUDENT',
+          classId: activeClassId || baseRes.data?.active_class_id || null,
+          className: className || null,
+          details,
+          familyContacts,
+          sensitiveInfo,
+          completion
+        };
+      }
+
       const base = baseRes.data as any;
       const detailsRow = detailsRes.data as any;
       const sensitiveRow = sensitiveRes.data as any;
@@ -2226,6 +2276,39 @@ export const studentProfileAdapter = {
         completion
       };
     } catch (err: any) {
+      if (isSchemaCacheError(err)) {
+        const user = localStore.getUser(targetUserId);
+        const details = localStore.getStudentPersonalDetails(targetUserId);
+        const familyContacts = localStore.getStudentFamilyContacts(targetUserId);
+        const sensitiveInfo = localStore.getStudentSensitiveInfo(targetUserId);
+        const firstName = user?.firstName || 'Studente';
+        const lastName = user?.lastName || '';
+        const email = user?.email || '';
+        const completion = calculateProfileCompletion({
+          firstName,
+          lastName,
+          email,
+          details,
+          familyContacts,
+          sensitiveInfo
+        });
+
+        return {
+          userId: targetUserId,
+          firstName,
+          lastName,
+          fullName: `${firstName} ${lastName}`.trim(),
+          email,
+          avatarId: user?.avatarId || 'avatar-blue',
+          role: user?.role || 'STUDENT',
+          classId: activeClassId || user?.classId || null,
+          className: className || user?.className || null,
+          details,
+          familyContacts,
+          sensitiveInfo,
+          completion
+        };
+      }
       logger.adapter('error', 'Errore caricamento profilo studente cloud', { error: err?.message });
       throw new Error(err?.message || 'Impossibile caricare il profilo studente.');
     }
