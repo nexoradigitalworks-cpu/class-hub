@@ -471,6 +471,7 @@ grant execute on function public.get_class_role(uuid, uuid) to authenticated, se
 -- 16. SECURE APPLICATION RPCs
 
 -- create_class
+drop function if exists public.create_class(text, text, text, boolean);
 create or replace function public.create_class(
   p_name text,
   p_school_name text default 'Scuola Superiore',
@@ -553,6 +554,7 @@ revoke all on function public.create_class(text, text, text, boolean) from publi
 grant execute on function public.create_class(text, text, text, boolean) to authenticated, service_role;
 
 -- join_class_by_code
+drop function if exists public.join_class_by_code(text);
 create or replace function public.join_class_by_code(p_code text)
 returns json
 language plpgsql
@@ -630,6 +632,7 @@ revoke all on function public.join_class_by_code(text) from public, anon;
 grant execute on function public.join_class_by_code(text) to authenticated, service_role;
 
 -- set_active_class
+drop function if exists public.set_active_class(uuid);
 create or replace function public.set_active_class(p_class_id uuid)
 returns void
 language plpgsql
@@ -661,6 +664,7 @@ revoke all on function public.set_active_class(uuid) from public, anon;
 grant execute on function public.set_active_class(uuid) to authenticated, service_role;
 
 -- toggle_volunteer_reservation
+drop function if exists public.toggle_volunteer_reservation(uuid);
 create or replace function public.toggle_volunteer_reservation(p_interrogation_id uuid)
 returns json
 language plpgsql
