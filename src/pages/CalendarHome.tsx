@@ -55,7 +55,10 @@ import {
   buildProfileMilestones,
   InteractiveCompletionBar
 } from '../components/ui/InteractiveCompletionBar';
-import { ProfileModuleStep } from '../utils/profileCompletion';
+import {
+  isProfileLocallyCompleted,
+  ProfileModuleStep
+} from '../utils/profileCompletion';
 import { formatVolunteerName } from '../utils/formatters';
 import { downloadAppleCalendarIcs } from '../utils/appleCalendar';
 
@@ -1030,6 +1033,7 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
           {effectiveProfileCompletion &&
             effectiveOwnProfile &&
             effectiveProfileCompletion.percentage < 100 &&
+            !isProfileLocallyCompleted(profile?.uid || '', profile?.classId || profile?.activeClassId) &&
             onOpenProfileModule && (
               <motion.div
                 initial={{ opacity: 0, y: 4 }}

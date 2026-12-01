@@ -134,3 +134,31 @@ export function formatRelationDisplay(
   if (relationType === 'TUTORE') return 'Tutore';
   return relationLabel?.trim() || 'Referente autorizzato';
 }
+
+export function isProfileLocallyCompleted(userId: string, classId?: string | null): boolean {
+  if (typeof window === 'undefined' || !userId) return false;
+  try {
+    if (localStorage.getItem(`classhub_profile_completed_${userId}`) === 'true') {
+      return true;
+    }
+    if (classId && localStorage.getItem(`classhub_profile_completed_${userId}_${classId}`) === 'true') {
+      return true;
+    }
+  } catch {
+    // localStorage might be unavailable
+  }
+  return false;
+}
+
+export function markProfileLocallyCompleted(userId: string, classId?: string | null): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    localStorage.setItem(`classhub_profile_completed_${userId}`, 'true');
+    if (classId) {
+      localStorage.setItem(`classhub_profile_completed_${userId}_${classId}`, 'true');
+    }
+  } catch {
+    // localStorage might be unavailable
+  }
+}
+

@@ -30,6 +30,8 @@ import {
   calculateProfileCompletion,
   formatRelationDisplay,
   getFirstIncompleteModuleStep,
+  isProfileLocallyCompleted,
+  markProfileLocallyCompleted,
   ProfileModuleStep
 } from '../utils/profileCompletion';
 import { emitProfileCompletedEvent } from '../utils/adminProfileNotifications';
@@ -139,7 +141,8 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   const [phone, setPhone] = useState(bundle.details.phone || '');
 
   // Step 4 — Referenti Familiari
-  const [showFamilyForm, setShowFamilyForm] = useState(bundle.familyContacts.length === 0);
+  const [familyContacts, setFamilyContacts] = useState<StudentFamilyContact[]>(bundle.familyContacts || []);
+  const [showFamilyForm, setShowFamilyForm] = useState((bundle.familyContacts || []).length === 0);
   const [editingFamilyId, setEditingFamilyId] = useState<string | null>(null);
   const [famFirstName, setFamFirstName] = useState('');
   const [famLastName, setFamLastName] = useState(bundle.lastName || '');
@@ -147,7 +150,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   const [famRelationLabel, setFamRelationLabel] = useState('');
   const [famPhone, setFamPhone] = useState('');
   const [famEmail, setFamEmail] = useState('');
-  const [famPrimary, setFamPrimary] = useState(bundle.familyContacts.length === 0);
+  const [famPrimary, setFamPrimary] = useState((bundle.familyContacts || []).length === 0);
 
   // Step 5 — Informazioni Importanti (strictly explicit, never auto-inferred)
   const [allergies, setAllergies] = useState(bundle.sensitiveInfo?.allergies || '');
@@ -155,7 +158,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   const [importantNotes, setImportantNotes] = useState(bundle.sensitiveInfo?.importantNotes || '');
   const [confirmSensitiveConsent, setConfirmSensitiveConsent] = useState(false);
 
-  // Sync external bundle updates only when switching user
+  // Sync external bundle updates only when switching user or when new bundle arrives
   useEffect(() => {
     setFirstName(bundle.firstName);
     setLastName(bundle.lastName);
@@ -168,7 +171,10 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
     setAllergies(bundle.sensitiveInfo?.allergies || '');
     setMedicalNotes(bundle.sensitiveInfo?.medicalNotes || '');
     setImportantNotes(bundle.sensitiveInfo?.importantNotes || '');
-  }, [bundle.userId]);
+    if (bundle.familyContacts && bundle.familyContacts.length > 0) {
+      setFamilyContacts(bundle.familyContacts);
+    }
+  }, [bundle.userId, bundle.familyContacts]);
 
   const liveCompletion = useMemo(() => {
     return calculateProfileCompletion({
@@ -181,9 +187,9 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         phone,
         residenceCity
       },
-      familyContacts: bundle.familyContacts
+      familyContacts
     });
-  }, [firstName, lastName, email, birthDate, birthPlace, phone, residenceCity, bundle.familyContacts]);
+  }, [firstName, lastName, email, birthDate, birthPlace, phone, residenceCity, familyContacts]);
 
   const activeStepMeta = STEPS.find((s) => s.id === step) || STEPS[0];
   const roleMeta = ROLE_LABELS[bundle.role] || ROLE_LABELS.STUDENT;
@@ -205,7 +211,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
     setFamRelationLabel('');
     setFamPhone('');
     setFamEmail('');
-    setFamPrimary(bundle.familyContacts.length === 0);
+    setFamPrimary(familyContacts.length === 0);
     setShowFamilyForm(openForm);
   };
 
@@ -314,12 +320,15 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         savedContactNow = await saveInlineFamilyContact();
         if (!savedContactNow) return false;
       }
-      const validExisting = bundle.familyContacts.some(
+      const activeList = savedContactNow
+        ? [...familyContacts.filter((c) => c.id !== savedContactNow!.id), savedContactNow]
+        : familyContacts;
+      const validExisting = activeList.some(
         (c) =>
           c.firstName.trim().length > 0 &&
           (c.phone.trim().length >= 5 || c.email.trim().length >= 5)
       );
-      if (mandatory && !validExisting && !savedContactNow) {
+      if (mandatory && !validExisting) {
         setStepError('Aggiungi almeno un referente familiare con telefono o email per continuare.');
         return false;
       }
@@ -352,7 +361,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
           phone: phone.trim() || bundle.details.phone,
           residenceCity: residenceCity.trim() || bundle.details.residenceCity
         },
-        familyContacts: bundle.familyContacts
+        familyContacts
       });
 
       if (mandatory && finalCheck.percentage < 100) {
@@ -365,7 +374,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
             birthPlace: birthPlace.trim() || bundle.details.birthPlace,
             phone: phone.trim() || bundle.details.phone
           },
-          familyContacts: bundle.familyContacts
+          familyContacts
         });
         setStep(missingStep);
         setStepError(
@@ -382,6 +391,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         residenceCity: residenceCity.trim() || bundle.details.residenceCity,
         phone: phone.trim() || bundle.details.phone
       });
+      markProfileLocallyCompleted(bundle.userId);
       await onRefreshProfile();
       emitProfileCompletedEvent(bundle.userId);
       return true;
@@ -419,6 +429,15 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
       email: famEmail.trim(),
       isPrimary: famPrimary
     });
+    setFamilyContacts((prev) => {
+      const idx = prev.findIndex((c) => c.id === saved.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = saved;
+        return copy;
+      }
+      return [...prev, saved];
+    });
     await onRefreshProfile();
     resetFamilyForm(false);
     onNotify(editingFamilyId ? 'Referente aggiornato' : 'Referente aggiunto');
@@ -447,6 +466,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         viewerRole,
         contactId
       );
+      setFamilyContacts((prev) => prev.filter((c) => c.id !== contactId));
       await onRefreshProfile();
       onNotify('Referente rimosso');
     } catch (err: any) {
@@ -506,9 +526,9 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   const isStepSatisfied = (id: ProfileModuleStep): boolean => {
     if (id === 1) return Boolean(firstName.trim() && lastName.trim());
     if (id === 2) return Boolean(birthDate && birthPlace.trim());
-    if (id === 3) return Boolean(bundle.email && phone.trim().length >= 5);
+    if (id === 3) return Boolean((email.trim() || bundle.email) && phone.trim().length >= 5);
     if (id === 4) {
-      return bundle.familyContacts.some(
+      return familyContacts.some(
         (c) => c.firstName.trim().length > 0 && (c.phone.trim().length >= 5 || c.email.trim().length >= 5)
       );
     }
@@ -530,9 +550,21 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
             <span>Salva ed esci al Profilo</span>
           </button>
         ) : (
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-3 py-1.5 rounded-xl self-start">
-            <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>Richiesta obbligatoria prima dell'accesso</span>
+          <div className="flex items-center gap-2 flex-wrap self-start">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-3 py-1.5 rounded-xl">
+              <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Richiesta iniziale di classe</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveAndExit}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 shadow-xs transition cursor-pointer"
+              title="Salva i progressi attuali ed entra nell'app"
+            >
+              <X className="w-3.5 h-3.5 text-slate-500" />
+              <span>Chiudi ed entra nell'app</span>
+            </button>
           </div>
         )}
 
@@ -556,11 +588,11 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
           milestones={buildProfileMilestones({
             firstName,
             lastName,
-            email: bundle.email,
+            email: email.trim() || bundle.email,
             birthDate,
             birthPlace,
             phone,
-            hasFamilyContact: bundle.familyContacts.some(
+            hasFamilyContact: familyContacts.some(
               (c) =>
                 c.firstName.trim().length > 0 &&
                 (c.phone.trim().length >= 5 || c.email.trim().length >= 5)
@@ -726,9 +758,9 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
             {/* STEP 4 — REFERENTI FAMILIARI */}
             {step === 4 && (
               <div className="space-y-4">
-                {bundle.familyContacts.length > 0 && (
+                {familyContacts.length > 0 && (
                   <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 px-4">
-                    {bundle.familyContacts.map((contact) => (
+                    {familyContacts.map((contact) => (
                       <div
                         key={contact.id}
                         className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -803,7 +835,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
                       <SectionLabel>
                         {editingFamilyId ? 'Modifica referente' : 'Nuovo referente familiare'}
                       </SectionLabel>
-                      {bundle.familyContacts.length > 0 && (
+                      {familyContacts.length > 0 && (
                         <button
                           type="button"
                           onClick={() => resetFamilyForm(false)}
@@ -891,7 +923,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
                     </label>
 
                     <div className="flex items-center justify-end gap-2 pt-1">
-                      {bundle.familyContacts.length > 0 && (
+                      {familyContacts.length > 0 && (
                         <Button
                           variant="ghost"
                           size="sm"

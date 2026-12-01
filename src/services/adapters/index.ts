@@ -19,7 +19,7 @@ import {
   StudentSensitiveInfo, StudentProfileBundle, StudentDirectoryEntry
 } from '../../types';
 import { formatVolunteerName } from '../../utils/formatters';
-import { calculateProfileCompletion } from '../../utils/profileCompletion';
+import { calculateProfileCompletion, markProfileLocallyCompleted } from '../../utils/profileCompletion';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function isValidUUID(id: string | null | undefined): boolean {
@@ -2222,36 +2222,42 @@ export const studentProfileAdapter = {
       const base = baseRes.data as any;
       const detailsRow = detailsRes.data as any;
       const sensitiveRow = sensitiveRes.data as any;
-      const familyContacts = ((familyRes.data as any[]) || []).map(mapFamilyRow);
+      const user = localStore.getUser(targetUserId);
+      const localDetails = localStore.getStudentPersonalDetails(targetUserId);
+      const localFamily = localStore.getStudentFamilyContacts(targetUserId);
+      const localSensitive = localStore.getStudentSensitiveInfo(targetUserId);
 
-      const details: StudentPersonalDetails = detailsRow
-        ? {
-            userId: targetUserId,
-            birthDate: detailsRow.birth_date || undefined,
-            birthPlace: detailsRow.birth_place || undefined,
-            phone: detailsRow.phone || undefined,
-            residenceCity: detailsRow.residence_city || undefined,
-            appleCalendarEnabled: Boolean(detailsRow.apple_calendar_enabled),
-            updatedBy: detailsRow.updated_by || undefined,
-            updatedAt: detailsRow.updated_at || undefined
-          }
-        : { userId: targetUserId, appleCalendarEnabled: false };
+      let familyContacts = ((familyRes.data as any[]) || []).map(mapFamilyRow);
+      if (familyContacts.length === 0 && localFamily.length > 0) {
+        familyContacts = localFamily;
+      }
+
+      const details: StudentPersonalDetails = {
+        userId: targetUserId,
+        birthDate: detailsRow?.birth_date || localDetails.birthDate || undefined,
+        birthPlace: detailsRow?.birth_place || localDetails.birthPlace || undefined,
+        phone: detailsRow?.phone || localDetails.phone || undefined,
+        residenceCity: detailsRow?.residence_city || localDetails.residenceCity || undefined,
+        appleCalendarEnabled: Boolean(detailsRow?.apple_calendar_enabled ?? localDetails.appleCalendarEnabled),
+        updatedBy: detailsRow?.updated_by || localDetails.updatedBy || undefined,
+        updatedAt: detailsRow?.updated_at || localDetails.updatedAt || undefined
+      };
 
       const sensitiveInfo: StudentSensitiveInfo | null = sensitiveRow
         ? {
             userId: targetUserId,
-            allergies: sensitiveRow.allergies || undefined,
-            medicalNotes: sensitiveRow.medical_notes || undefined,
-            importantNotes: sensitiveRow.important_notes || undefined,
-            updatedBy: sensitiveRow.updated_by || undefined,
-            updatedAt: sensitiveRow.updated_at || undefined
+            allergies: sensitiveRow.allergies || localSensitive?.allergies || undefined,
+            medicalNotes: sensitiveRow.medical_notes || localSensitive?.medicalNotes || undefined,
+            importantNotes: sensitiveRow.important_notes || localSensitive?.importantNotes || undefined,
+            updatedBy: sensitiveRow.updated_by || localSensitive?.updatedBy || undefined,
+            updatedAt: sensitiveRow.updated_at || localSensitive?.updatedAt || undefined
           }
-        : null;
+        : localSensitive || null;
 
-      const firstName = base?.first_name || 'Studente';
-      const lastName = base?.last_name || '';
-      const email = base?.email || '';
-      const memberRole = ((memberRes as any)?.data?.role as UserRole) || 'STUDENT';
+      const firstName = base?.first_name || user?.firstName || 'Studente';
+      const lastName = base?.last_name || user?.lastName || '';
+      const email = base?.email || user?.email || '';
+      const memberRole = ((memberRes as any)?.data?.role as UserRole) || user?.role || 'STUDENT';
 
       const completion = calculateProfileCompletion({
         firstName,
@@ -2268,10 +2274,10 @@ export const studentProfileAdapter = {
         lastName,
         fullName: `${firstName} ${lastName}`.trim(),
         email,
-        avatarId: base?.avatar_id || 'avatar-blue',
+        avatarId: base?.avatar_id || user?.avatarId || 'avatar-blue',
         role: memberRole,
-        classId: activeClassId || base?.active_class_id || null,
-        className: className || null,
+        classId: activeClassId || base?.active_class_id || user?.classId || null,
+        className: className || user?.className || null,
         details,
         familyContacts,
         sensitiveInfo,
@@ -2339,6 +2345,8 @@ export const studentProfileAdapter = {
       updated_at: new Date().toISOString()
     };
 
+    localStore.upsertStudentPersonalDetails(targetUserId, updates, viewerUserId);
+
     const { data, error } = await supabase
       .from('student_profiles')
       .upsert(payload, { onConflict: 'user_id' })
@@ -2379,12 +2387,13 @@ export const studentProfileAdapter = {
       throw new Error('Il nome non può essere vuoto.');
     }
 
+    localStore.updateProfile(targetUserId, {
+      firstName: cleanFirst,
+      lastName: cleanLast,
+      ...(updates.avatarId ? { avatarId: updates.avatarId } : {})
+    });
+
     if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
-      localStore.updateProfile(targetUserId, {
-        firstName: cleanFirst,
-        lastName: cleanLast,
-        ...(updates.avatarId ? { avatarId: updates.avatarId } : {})
-      });
       return;
     }
 
@@ -2426,8 +2435,10 @@ export const studentProfileAdapter = {
       throw new Error('Inserisci almeno un recapito (telefono o email) per il referente.');
     }
 
+    const localSaved = localStore.upsertStudentFamilyContact(targetUserId, contact);
+
     if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud) {
-      return localStore.upsertStudentFamilyContact(targetUserId, contact);
+      return localSaved;
     }
 
     try {
@@ -2462,7 +2473,7 @@ export const studentProfileAdapter = {
         if (error || !data) {
           if (isSchemaCacheError(error)) {
             studentTablesMissingInCloud = true;
-            return localStore.upsertStudentFamilyContact(targetUserId, contact);
+            return localSaved;
           }
           throw new Error(error?.message || 'Impossibile aggiornare il referente familiare.');
         }
@@ -2477,7 +2488,7 @@ export const studentProfileAdapter = {
         if (error || !data) {
           if (isSchemaCacheError(error)) {
             studentTablesMissingInCloud = true;
-            return localStore.upsertStudentFamilyContact(targetUserId, contact);
+            return localSaved;
           }
           throw new Error(error?.message || 'Impossibile aggiungere il referente familiare.');
         }
@@ -2486,7 +2497,7 @@ export const studentProfileAdapter = {
     } catch (err: any) {
       if (isSchemaCacheError(err)) {
         studentTablesMissingInCloud = true;
-        return localStore.upsertStudentFamilyContact(targetUserId, contact);
+        return localSaved;
       }
       throw err;
     }
@@ -2499,9 +2510,9 @@ export const studentProfileAdapter = {
     contactId: string
   ): Promise<void> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    localStore.deleteStudentFamilyContact(targetUserId, contactId);
 
     if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || !isValidUUID(contactId)) {
-      localStore.deleteStudentFamilyContact(targetUserId, contactId);
       return;
     }
 
@@ -2523,9 +2534,10 @@ export const studentProfileAdapter = {
     info: Partial<StudentSensitiveInfo>
   ): Promise<StudentSensitiveInfo> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    const localSaved = localStore.upsertStudentSensitiveInfo(targetUserId, info, viewerUserId);
 
     if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud) {
-      return localStore.upsertStudentSensitiveInfo(targetUserId, info, viewerUserId);
+      return localSaved;
     }
 
     const payload = {
@@ -2546,7 +2558,7 @@ export const studentProfileAdapter = {
     if (error || !data) {
       if (isSchemaCacheError(error)) {
         studentTablesMissingInCloud = true;
-        return localStore.upsertStudentSensitiveInfo(targetUserId, info, viewerUserId);
+        return localSaved;
       }
       logger.adapter('error', 'Errore salvataggio informazioni riservate', { error: error?.message });
       throw new Error(error?.message || 'Errore durante il salvataggio delle informazioni riservate.');
@@ -2571,16 +2583,18 @@ export const studentProfileAdapter = {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
     const nowIso = new Date().toISOString();
 
+    localStore.upsertStudentPersonalDetails(
+      targetUserId,
+      {
+        ...currentDetails,
+        updatedAt: nowIso
+      },
+      viewerUserId
+    );
+    markProfileLocallyCompleted(targetUserId);
+
     if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud) {
-      const saved = localStore.upsertStudentPersonalDetails(
-        targetUserId,
-        {
-          ...currentDetails,
-          updatedAt: nowIso
-        },
-        viewerUserId
-      );
-      return saved.updatedAt || nowIso;
+      return nowIso;
     }
 
     const payload = {
@@ -2603,15 +2617,7 @@ export const studentProfileAdapter = {
     if (error) {
       if (isSchemaCacheError(error)) {
         studentTablesMissingInCloud = true;
-        const saved = localStore.upsertStudentPersonalDetails(
-          targetUserId,
-          {
-            ...currentDetails,
-            updatedAt: nowIso
-          },
-          viewerUserId
-        );
-        return saved.updatedAt || nowIso;
+        return nowIso;
       }
       logger.adapter('error', 'Errore conferma completamento profilo studente', { error: error.message });
       throw new Error(error.message);
@@ -2739,17 +2745,21 @@ export const studentProfileAdapter = {
 
       return members.map((m) => {
         const rawDetails = detailsByUser.get(m.userId);
-        const details: StudentPersonalDetails = rawDetails
-          ? {
-              userId: m.userId,
-              birthDate: rawDetails.birth_date || undefined,
-              birthPlace: rawDetails.birth_place || undefined,
-              phone: rawDetails.phone || undefined,
-              updatedAt: rawDetails.updated_at || undefined
-            }
-          : { userId: m.userId };
-        const family = familyByStudent.get(m.userId) || [];
-        const familyUpdated = latestFamilyUpdateByStudent.get(m.userId);
+        const localDetails = localStore.getStudentPersonalDetails(m.userId);
+        const details: StudentPersonalDetails = {
+          userId: m.userId,
+          birthDate: rawDetails?.birth_date || localDetails.birthDate || undefined,
+          birthPlace: rawDetails?.birth_place || localDetails.birthPlace || undefined,
+          phone: rawDetails?.phone || localDetails.phone || undefined,
+          residenceCity: rawDetails?.residence_city || localDetails.residenceCity || undefined,
+          updatedAt: rawDetails?.updated_at || localDetails.updatedAt || undefined
+        };
+        const localFamily = localStore.getStudentFamilyContacts(m.userId);
+        let family = familyByStudent.get(m.userId) || [];
+        if (family.length === 0 && localFamily.length > 0) {
+          family = localFamily;
+        }
+        const familyUpdated = latestFamilyUpdateByStudent.get(m.userId) || localFamily[0]?.updatedAt;
         const latestUpdate =
           details.updatedAt && familyUpdated
             ? details.updatedAt > familyUpdated
