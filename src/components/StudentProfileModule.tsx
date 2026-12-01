@@ -24,7 +24,8 @@ import {
   StudentProfileBundle,
   UserRole
 } from '../types';
-import { studentProfileAdapter } from '../services/adapters';
+import { isValidUUID, studentProfileAdapter } from '../services/adapters';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   calculateProfileCompletion,
   formatRelationDisplay,
@@ -134,6 +135,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   const [residenceCity, setResidenceCity] = useState(bundle.details.residenceCity || '');
 
   // Step 3 — Contatti Studente
+  const [email, setEmail] = useState(bundle.email || '');
   const [phone, setPhone] = useState(bundle.details.phone || '');
 
   // Step 4 — Referenti Familiari
@@ -158,6 +160,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
     setFirstName(bundle.firstName);
     setLastName(bundle.lastName);
     setAvatarId(bundle.avatarId);
+    setEmail(bundle.email || '');
     setBirthDate(bundle.details.birthDate || '');
     setBirthPlace(bundle.details.birthPlace || '');
     setResidenceCity(bundle.details.residenceCity || '');
@@ -171,7 +174,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
     return calculateProfileCompletion({
       firstName,
       lastName,
-      email: bundle.email,
+      email,
       details: {
         birthDate,
         birthPlace,
@@ -180,7 +183,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
       },
       familyContacts: bundle.familyContacts
     });
-  }, [firstName, lastName, bundle.email, birthDate, birthPlace, phone, residenceCity, bundle.familyContacts]);
+  }, [firstName, lastName, email, birthDate, birthPlace, phone, residenceCity, bundle.familyContacts]);
 
   const activeStepMeta = STEPS.find((s) => s.id === step) || STEPS[0];
   const roleMeta = ROLE_LABELS[bundle.role] || ROLE_LABELS.STUDENT;
@@ -272,6 +275,14 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
     }
 
     if (targetStep === 3) {
+      if (mandatory && !email.trim()) {
+        setStepError('Inserisci un indirizzo email valido per continuare.');
+        return false;
+      }
+      if (email.trim() && !isValidEmailInput(email)) {
+        setStepError('L\'indirizzo email inserito non è valido.');
+        return false;
+      }
       if (mandatory && (!phone.trim() || phone.trim().replace(/\D/g, '').length < 6)) {
         setStepError('Inserisci un numero di telefono valido per continuare.');
         return false;
@@ -279,6 +290,9 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
       if (phone.trim() && !isValidPhoneInput(phone)) {
         setStepError('Inserisci un numero di telefono valido (es. +39 340 123 4567).');
         return false;
+      }
+      if (email.trim() && email.trim() !== bundle.email && isSupabaseConfigured && supabase && isValidUUID(bundle.userId)) {
+        await supabase.from('profiles').update({ email: email.trim() }).eq('id', bundle.userId);
       }
       await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
         ...bundle.details,
@@ -331,7 +345,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
       const finalCheck = calculateProfileCompletion({
         firstName,
         lastName,
-        email: bundle.email,
+        email,
         details: {
           birthDate: birthDate || bundle.details.birthDate,
           birthPlace: birthPlace.trim() || bundle.details.birthPlace,
@@ -345,7 +359,7 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         const missingStep = getFirstIncompleteModuleStep({
           firstName,
           lastName,
-          email: bundle.email,
+          email,
           details: {
             birthDate: birthDate || bundle.details.birthDate,
             birthPlace: birthPlace.trim() || bundle.details.birthPlace,
@@ -684,13 +698,15 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>*]:min-w-0">
                   <InputField
-                    label="Email dell'account"
+                    label={mandatory ? 'Email dell\'account *' : 'Email dell\'account'}
                     type="email"
                     inputMode="email"
-                    value={bundle.email}
-                    disabled
-                    hint="Precompilata dalle tue credenziali di accesso."
-                    className="bg-slate-50 text-slate-500"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="Es. nome@studente.it"
+                    autoComplete="email"
+                    required={mandatory}
+                    hint="Inserisci o aggiorna il tuo indirizzo email di contatto."
                   />
                   <InputField
                     label={mandatory ? 'Numero di telefono *' : 'Numero di telefono'}
