@@ -1,5 +1,6 @@
 import React from 'react';
-import { Calendar, Clock, Bell, CalendarDays, Menu } from 'lucide-react';
+import { motion } from 'motion/react';
+import { Calendar, Clock, Bell, User, Menu } from 'lucide-react';
 import { NavigationTab } from './Sidebar';
 
 interface MobileNavProps {
@@ -10,117 +11,171 @@ interface MobileNavProps {
     interrogationsCount?: number;
     noticesCount?: number;
     surveysCount?: number;
+    newProfilesCount?: number;
   };
 }
 
-export const MobileNavigation: React.FC<MobileNavProps> = ({ 
-  currentTab, 
-  onSelectTab, 
+export const MobileNavigation: React.FC<MobileNavProps> = ({
+  currentTab,
+  onSelectTab,
   onOpenMenu,
-  counts 
+  counts
 }) => {
   const isOtherActive = [
-    'materiali', 
-    'sondaggi', 
-    'rappresentanza', 
-    'controllo'
+    'orario',
+    'materiali',
+    'sondaggi',
+    'rappresentanza',
+    'studenti',
+    'controllo',
+    'account'
   ].includes(currentTab);
 
   return (
-    <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-lg border-t border-slate-200/90 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] z-40 shadow-xl select-none">
-      <div className="grid grid-cols-5 items-center max-w-md mx-auto">
-        
+    <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] z-40 select-none">
+      <div className="grid grid-cols-5 items-center max-w-lg mx-auto gap-1">
         {/* Tab 1: Calendario */}
-        <button
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
           onClick={() => onSelectTab('calendario')}
-          className={`flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-all duration-150 active:scale-95 ${
-            currentTab === 'calendario' 
-              ? 'text-blue-600 font-extrabold bg-blue-50/70' 
+          className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-colors duration-150 cursor-pointer ${
+            currentTab === 'calendario'
+              ? 'text-[#2563EB] font-semibold'
               : 'text-slate-500 hover:text-slate-900'
           }`}
           aria-label="Calendario scolastico"
         >
-          <Calendar className={`w-5 h-5 transition-transform ${currentTab === 'calendario' ? 'scale-110 text-blue-600' : 'text-slate-400'}`} />
-          <span className="text-[10px] tracking-tight mt-0.5 leading-none">Calendario</span>
-        </button>
+          {currentTab === 'calendario' && (
+            <motion.span
+              layoutId="mobile-tab-active"
+              transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+              className="absolute inset-0 bg-blue-50/80 rounded-xl"
+            />
+          )}
+          <Calendar className={`relative z-10 w-5 h-5 ${currentTab === 'calendario' ? 'text-[#2563EB]' : 'text-slate-400'}`} />
+          <span className="relative z-10 text-[10px] tracking-tight mt-1 leading-none">Calendario</span>
+        </motion.button>
 
         {/* Tab 2: Volontari / Interrogazioni */}
-        <button
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
           onClick={() => onSelectTab('interrogazioni')}
-          className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-all duration-150 active:scale-95 ${
-            currentTab === 'interrogazioni' 
-              ? 'text-purple-600 font-extrabold bg-purple-50/70' 
+          className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-colors duration-150 cursor-pointer ${
+            currentTab === 'interrogazioni'
+              ? 'text-[#2563EB] font-semibold'
               : 'text-slate-500 hover:text-slate-900'
           }`}
           aria-label="Interrogazioni e Volontari"
         >
-          <div className="relative">
-            <Clock className={`w-5 h-5 transition-transform ${currentTab === 'interrogazioni' ? 'scale-110 text-purple-600' : 'text-slate-400'}`} />
+          {currentTab === 'interrogazioni' && (
+            <motion.span
+              layoutId="mobile-tab-active"
+              transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+              className="absolute inset-0 bg-blue-50/80 rounded-xl"
+            />
+          )}
+          <div className="relative z-10">
+            <Clock className={`w-5 h-5 ${currentTab === 'interrogazioni' ? 'text-[#2563EB]' : 'text-slate-400'}`} />
             {Boolean(counts?.interrogationsCount && counts.interrogationsCount > 0) && (
-              <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 bg-purple-600 text-white rounded-full text-[9px] font-black flex items-center justify-center shadow-xs">
+              <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 bg-[#2563EB] text-white rounded-full text-[9px] font-bold flex items-center justify-center tabular-nums">
                 {counts!.interrogationsCount}
               </span>
             )}
           </div>
-          <span className="text-[10px] tracking-tight mt-0.5 leading-none">Volontari</span>
-        </button>
+          <span className="relative z-10 text-[10px] tracking-tight mt-1 leading-none">Volontari</span>
+        </motion.button>
 
-        {/* Tab 3: Orario */}
-        <button
-          onClick={() => onSelectTab('orario')}
-          className={`flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-all duration-150 active:scale-95 ${
-            currentTab === 'orario' 
-              ? 'text-indigo-600 font-extrabold bg-indigo-50/70' 
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-          aria-label="Orario settimanale"
-        >
-          <CalendarDays className={`w-5 h-5 transition-transform ${currentTab === 'orario' ? 'scale-110 text-indigo-600' : 'text-slate-400'}`} />
-          <span className="text-[10px] tracking-tight mt-0.5 leading-none">Orario</span>
-        </button>
-
-        {/* Tab 4: Avvisi */}
-        <button
+        {/* Tab 3: Avvisi */}
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
           onClick={() => onSelectTab('avvisi')}
-          className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-all duration-150 active:scale-95 ${
-            currentTab === 'avvisi' 
-              ? 'text-rose-600 font-extrabold bg-rose-50/70' 
+          className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-colors duration-150 cursor-pointer ${
+            currentTab === 'avvisi'
+              ? 'text-[#2563EB] font-semibold'
               : 'text-slate-500 hover:text-slate-900'
           }`}
           aria-label="Avvisi e Circolari"
         >
-          <div className="relative">
-            <Bell className={`w-5 h-5 transition-transform ${currentTab === 'avvisi' ? 'scale-110 text-rose-600' : 'text-slate-400'}`} />
+          {currentTab === 'avvisi' && (
+            <motion.span
+              layoutId="mobile-tab-active"
+              transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+              className="absolute inset-0 bg-blue-50/80 rounded-xl"
+            />
+          )}
+          <div className="relative z-10">
+            <Bell className={`w-5 h-5 ${currentTab === 'avvisi' ? 'text-[#2563EB]' : 'text-slate-400'}`} />
             {Boolean(counts?.noticesCount && counts.noticesCount > 0) && (
-              <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 bg-rose-600 text-white rounded-full text-[9px] font-black flex items-center justify-center shadow-xs">
+              <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 bg-rose-600 text-white rounded-full text-[9px] font-bold flex items-center justify-center tabular-nums">
                 {counts!.noticesCount}
               </span>
             )}
           </div>
-          <span className="text-[10px] tracking-tight mt-0.5 leading-none">Avvisi</span>
-        </button>
+          <span className="relative z-10 text-[10px] tracking-tight mt-1 leading-none">Avvisi</span>
+        </motion.button>
+
+        {/* Tab 4: Profilo */}
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          onClick={() => onSelectTab('profilo')}
+          className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-colors duration-150 cursor-pointer ${
+            currentTab === 'profilo'
+              ? 'text-[#2563EB] font-semibold'
+              : 'text-slate-500 hover:text-slate-900'
+          }`}
+          aria-label="Profilo Studente"
+        >
+          {currentTab === 'profilo' && (
+            <motion.span
+              layoutId="mobile-tab-active"
+              transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+              className="absolute inset-0 bg-blue-50/80 rounded-xl"
+            />
+          )}
+          <User className={`relative z-10 w-5 h-5 ${currentTab === 'profilo' ? 'text-[#2563EB]' : 'text-slate-400'}`} />
+          <span className="relative z-10 text-[10px] tracking-tight mt-1 leading-none">Profilo</span>
+        </motion.button>
 
         {/* Tab 5: Menu Altro */}
-        <button
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
           onClick={onOpenMenu}
-          className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-all duration-150 active:scale-95 ${
-            isOtherActive 
-              ? 'text-slate-900 font-extrabold bg-slate-100' 
+          className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-xl transition-colors duration-150 cursor-pointer ${
+            isOtherActive
+              ? 'text-slate-900 font-semibold'
               : 'text-slate-500 hover:text-slate-900'
           }`}
           aria-label="Tutti gli spazi di classe"
         >
-          <div className="relative">
-            <Menu className={`w-5 h-5 transition-transform ${isOtherActive ? 'scale-110 text-slate-800' : 'text-slate-400'}`} />
-            {Boolean(counts?.surveysCount && counts.surveysCount > 0) && (
-              <span className="absolute -top-0.5 -right-1.5 w-2 h-2 bg-amber-500 rounded-full ring-2 ring-white" />
+          {isOtherActive && (
+            <motion.span
+              layoutId="mobile-tab-active"
+              transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+              className="absolute inset-0 bg-slate-100 rounded-xl"
+            />
+          )}
+          <div className="relative z-10">
+            <Menu className={`w-5 h-5 ${isOtherActive ? 'text-slate-900' : 'text-slate-400'}`} />
+            {Boolean(
+              (counts?.surveysCount && counts.surveysCount > 0) ||
+                (counts?.newProfilesCount && counts.newProfilesCount > 0)
+            ) && (
+              <span
+                className={`absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full ring-2 ring-white ${
+                  counts?.newProfilesCount && counts.newProfilesCount > 0
+                    ? 'bg-emerald-500'
+                    : 'bg-amber-500'
+                }`}
+              />
             )}
           </div>
-          <span className="text-[10px] tracking-tight mt-0.5 leading-none">
-            {isOtherActive ? 'Spazi' : 'Altro'}
-          </span>
-        </button>
-
+          <span className="relative z-10 text-[10px] tracking-tight mt-1 leading-none">Altro</span>
+        </motion.button>
       </div>
     </nav>
   );

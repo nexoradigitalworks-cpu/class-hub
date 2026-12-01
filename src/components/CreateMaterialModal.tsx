@@ -211,8 +211,8 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
           </div>
 
           {/* Grid: Materia & Formato */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 [&>*]:min-w-0">
+            <div className="w-full min-w-0">
               <FormSelect
                 label="Materia"
                 value={subject}
@@ -222,7 +222,7 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
               />
             </div>
 
-            <div>
+            <div className="w-full min-w-0">
               <FormSelect
                 label="Formato / Tipo"
                 value={fileType}
@@ -233,7 +233,7 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
             </div>
           </div>
 
-          <div>
+          <div className="w-full min-w-0">
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
               Titolo del Materiale <span className="text-red-500">*</span>
             </label>
@@ -242,29 +242,29 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 shadow-2xs"
+              className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 shadow-2xs"
               placeholder="Es. Formulario Completo Limiti e Continuità"
             />
           </div>
 
-          <div>
+          <div className="w-full min-w-0">
             <label className="block text-xs font-bold text-slate-700 mb-1.5">Link Drive o Web alternativo (opzionale)</label>
             <input
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 shadow-2xs"
+              className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 shadow-2xs"
               placeholder="https://drive.google.com/..."
             />
           </div>
 
-          <div>
+          <div className="w-full min-w-0">
             <label className="block text-xs font-bold text-slate-700 mb-1.5">Descrizione o Argomenti trattati</label>
             <textarea
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 shadow-2xs"
+              className="block w-full min-w-0 max-w-full box-border px-3 sm:px-3.5 py-2.5 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 shadow-2xs"
               placeholder="Spiegazione dei contenuti, pagine o formule..."
             />
           </div>

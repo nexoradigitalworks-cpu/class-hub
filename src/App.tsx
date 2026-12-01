@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Sidebar, NavigationTab } from './components/Sidebar';
@@ -12,6 +12,8 @@ import { MaterialsPage } from './pages/MaterialsPage';
 import { SurveysPage } from './pages/SurveysPage';
 import { RepresentationPage } from './pages/RepresentationPage';
 import { ClassControlPage } from './pages/ClassControlPage';
+import { StudentProfilePage } from './pages/StudentProfilePage';
+import { AdminStudentsPage } from './pages/AdminStudentsPage';
 import { AuthPage } from './pages/AuthPage';
 import { ClassOnboardingPage } from './pages/ClassOnboardingPage';
 import { PrivacyPage } from './pages/PrivacyPage';
@@ -19,10 +21,23 @@ import { TermsPage } from './pages/TermsPage';
 import { ClassHubLogo } from './components/ClassHubLogo';
 import { UpdatePasswordModal } from './components/UpdatePasswordModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { interrogationsAdapter, noticesAdapter, surveysAdapter } from './services/adapters';
+import { StudentProfileModule } from './components/StudentProfileModule';
+import { ToastBanner } from './components/ui/DesignSystem';
+import {
+  interrogationsAdapter,
+  noticesAdapter,
+  studentProfileAdapter,
+  surveysAdapter
+} from './services/adapters';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { processScheduledReminders } from './services/scheduledReminders';
-import { GraduationCap, Loader2, X } from 'lucide-react';
+import {
+  getFirstIncompleteModuleStep,
+  ProfileModuleStep
+} from './utils/profileCompletion';
+import { getUnseenCompletedStudents } from './utils/adminProfileNotifications';
+import { StudentProfileBundle } from './types';
+import { Loader2, LogOut, ShieldCheck, X } from 'lucide-react';
 
 const getLegalRoute = (): 'privacy' | 'terms' | null => {
   if (typeof window === 'undefined') return null;
@@ -34,8 +49,22 @@ const getLegalRoute = (): 'privacy' | 'terms' | null => {
 };
 
 function AppContent() {
-  const { currentUser, profile, loading } = useAuth();
+  const {
+    currentUser,
+    profile,
+    currentClass,
+    loading,
+    effectiveRole,
+    isAdmin,
+    logout,
+    updateProfileName,
+    updateProfileAvatar
+  } = useAuth();
+  const activeClassId = profile?.activeClassId || profile?.classId || '';
+
   const [currentTab, setCurrentTab] = useState<NavigationTab>('calendario');
+  const [openProfileModuleSignal, setOpenProfileModuleSignal] = useState(false);
+  const [profileModuleTargetStep, setProfileModuleTargetStep] = useState<ProfileModuleStep | undefined>(undefined);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [legalRoute, setLegalRoute] = useState<'privacy' | 'terms' | null>(getLegalRoute());
   const [isPasswordRecoveryActive, setIsPasswordRecoveryActive] = useState(false);
@@ -44,15 +73,24 @@ function AppContent() {
     code: string;
     name: string;
   } | null>(null);
+  const [ownProfileBundle, setOwnProfileBundle] = useState<StudentProfileBundle | null>(null);
+  const [loadingOwnProfile, setLoadingOwnProfile] = useState(false);
+  const [appToast, setAppToast] = useState<string | null>(null);
   const [counts, setCounts] = useState({
     interrogationsCount: 0,
     noticesCount: 0,
-    surveysCount: 0
+    surveysCount: 0,
+    newProfilesCount: 0
   });
+  const prevUnseenCountRef = useRef(0);
+
+  const showToast = useCallback((msg: string) => {
+    setAppToast(msg);
+    setTimeout(() => setAppToast(null), 3600);
+  }, []);
 
   // Listen for Supabase password recovery events & URL recovery tokens
   useEffect(() => {
-    // 1. Check URL parameters and hash for recovery indicators
     const checkUrlForRecovery = () => {
       const hash = window.location.hash || '';
       const search = window.location.search || '';
@@ -67,7 +105,6 @@ function AppContent() {
     };
     checkUrlForRecovery();
 
-    // 2. Listen for Supabase PASSWORD_RECOVERY auth event
     if (isSupabaseConfigured && supabase) {
       const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
         if (event === 'PASSWORD_RECOVERY') {
@@ -98,31 +135,129 @@ function AppContent() {
     setLegalRoute(getLegalRoute());
   };
 
-  const updateCounts = async () => {
-    if (!profile?.classId) return;
+  const loadOwnProfile = useCallback(async () => {
+    if (!currentUser || !profile?.uid || !activeClassId || pendingClassCelebration) {
+      setOwnProfileBundle(null);
+      return;
+    }
     try {
-      const [inters, nots, surs] = await Promise.all([
-        interrogationsAdapter.getInterrogations(profile.classId),
-        noticesAdapter.getNotices(profile.classId),
-        surveysAdapter.getSurveys(profile.classId)
+      setLoadingOwnProfile((prev) => prev || ownProfileBundle === null);
+      const data = await studentProfileAdapter.getStudentProfile(
+        profile.uid,
+        profile.uid,
+        effectiveRole,
+        activeClassId,
+        currentClass?.name || profile.className
+      );
+      setOwnProfileBundle(data);
+    } catch {
+      // Do not hard-block if offline/transient error
+    } finally {
+      setLoadingOwnProfile(false);
+    }
+  }, [
+    currentUser?.uid,
+    profile?.uid,
+    activeClassId,
+    pendingClassCelebration,
+    effectiveRole,
+    currentClass?.name,
+    profile?.className
+  ]);
+
+  useEffect(() => {
+    if (!currentUser || !profile?.uid || !activeClassId || pendingClassCelebration) {
+      setOwnProfileBundle(null);
+      setLoadingOwnProfile(false);
+      return;
+    }
+    setLoadingOwnProfile(true);
+    loadOwnProfile();
+  }, [currentUser?.uid, profile?.uid, activeClassId, pendingClassCelebration, loadOwnProfile]);
+
+  const updateCounts = useCallback(async () => {
+    if (!activeClassId) return;
+    try {
+      const [inters, nots, surs, directory] = await Promise.all([
+        interrogationsAdapter.getInterrogations(activeClassId),
+        noticesAdapter.getNotices(activeClassId),
+        surveysAdapter.getSurveys(activeClassId),
+        isAdmin && profile?.uid
+          ? studentProfileAdapter.getClassStudentsDirectory(activeClassId, effectiveRole).catch(() => [])
+          : Promise.resolve([])
       ]);
+
+      const unseenProfiles =
+        isAdmin && profile?.uid
+          ? getUnseenCompletedStudents(directory, profile.uid, activeClassId)
+          : [];
+
+      if (
+        isAdmin &&
+        unseenProfiles.length > prevUnseenCountRef.current &&
+        prevUnseenCountRef.current > 0
+      ) {
+        const latest = unseenProfiles[unseenProfiles.length - 1];
+        showToast(`Nuova scheda studente ricevuta: ${latest.fullName}`);
+      }
+      prevUnseenCountRef.current = unseenProfiles.length;
 
       setCounts({
         interrogationsCount: inters.filter(i => i.status === 'OPEN').length,
         noticesCount: nots.filter(n => n.priority === 'HIGH').length,
-        surveysCount: surs.filter(s => s.status === 'OPEN').length
+        surveysCount: surs.filter(s => s.status === 'OPEN').length,
+        newProfilesCount: unseenProfiles.length
       });
     } catch {
       // Fallback
     }
-  };
+  }, [activeClassId, isAdmin, profile?.uid, effectiveRole, showToast]);
 
   useEffect(() => {
     updateCounts();
-    if (profile?.uid && (profile.classId || profile.activeClassId)) {
+    if (profile?.uid && activeClassId) {
       processScheduledReminders(profile).catch(() => {});
     }
-  }, [profile?.classId, profile?.activeClassId, profile?.uid]);
+  }, [activeClassId, profile?.uid, updateCounts]);
+
+  // Real-time listeners for profile completion & Admin arrival badge updates
+  useEffect(() => {
+    const handleProfileCompleted = () => {
+      loadOwnProfile();
+      updateCounts();
+    };
+    const handleSeenChanged = () => {
+      updateCounts();
+    };
+
+    window.addEventListener('classhub-profile-completed', handleProfileCompleted);
+    window.addEventListener('classhub-admin-profiles-seen', handleSeenChanged);
+
+    let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
+    if (isAdmin && activeClassId && isSupabaseConfigured && supabase) {
+      channel = supabase
+        .channel(`app-admin-profiles-${activeClassId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'student_profiles' },
+          () => updateCounts()
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'student_family_contacts' },
+          () => updateCounts()
+        )
+        .subscribe();
+    }
+
+    return () => {
+      window.removeEventListener('classhub-profile-completed', handleProfileCompleted);
+      window.removeEventListener('classhub-admin-profiles-seen', handleSeenChanged);
+      if (channel && supabase) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, [isAdmin, activeClassId, loadOwnProfile, updateCounts]);
 
   // 0. Public Legal Pages (Accessible without authentication)
   if (legalRoute === 'privacy') {
@@ -185,10 +320,107 @@ function AppContent() {
     );
   }
 
-  // 4. Authenticated User with Class -> Full ClassHub Workspace (Default Home: Calendario)
+  // 3.5 Initial profile completion check
+  if (loadingOwnProfile && !ownProfileBundle) {
+    return (
+      <div className="min-h-screen w-screen flex flex-col items-center justify-center bg-[#F7F8FA]">
+        <div className="flex flex-col items-center gap-4">
+          <ClassHubLogo size="xl" className="animate-pulse" />
+          <div className="flex items-center gap-2 text-slate-500 text-xs font-semibold">
+            <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
+            <span>Verifica profilo studente...</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 3.6 Mandatory Profile Completion Gate upon entering app when incomplete
+  if (ownProfileBundle && ownProfileBundle.completion.percentage < 100) {
+    return (
+      <div className="min-h-screen w-screen bg-[#F7F8FA] text-[#0F172A] font-sans antialiased flex flex-col overflow-y-auto">
+        <ToastBanner message={appToast} />
+
+        {isPasswordRecoveryActive && (
+          <UpdatePasswordModal
+            onSuccess={() => {
+              setIsPasswordRecoveryActive(false);
+              window.history.replaceState({}, '', '/');
+            }}
+          />
+        )}
+
+        <header className="bg-white border-b border-slate-200/80 px-4 sm:px-6 py-3.5 sticky top-0 z-20">
+          <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <ClassHubLogo size="sm" />
+              <div className="min-w-0">
+                <h1 className="text-sm font-bold text-slate-900 truncate">
+                  {currentClass?.name || profile.className || 'ClassHub'}
+                </h1>
+                <p className="text-[11px] text-slate-500 truncate">{profile.email}</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={logout}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:text-rose-700 hover:bg-rose-50 border border-slate-200/90 transition cursor-pointer shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Esci</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 px-4 sm:px-6 py-6 sm:py-8">
+          <div className="max-w-3xl mx-auto space-y-5">
+            <div className="space-y-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-blue-700">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Richiesta obbligatoria</span>
+              </span>
+              <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+                Completa il tuo profilo studente
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Prima di accedere alla classe, completa tutti i dati richiesti. Al salvataggio finale la scheda verrà inviata automaticamente all'Admin della classe e questa richiesta non apparirà più nella Home.
+              </p>
+            </div>
+
+            <StudentProfileModule
+              bundle={ownProfileBundle}
+              viewerUserId={profile.uid}
+              viewerRole={effectiveRole}
+              initialStep={getFirstIncompleteModuleStep(ownProfileBundle)}
+              mandatory={true}
+              onRefreshProfile={loadOwnProfile}
+              onIdentitySaved={async (firstName, lastName, avatarId) => {
+                await updateProfileName(firstName, lastName);
+                if (avatarId && avatarId !== profile.avatarId) {
+                  await updateProfileAvatar(avatarId);
+                }
+              }}
+              onClose={() => {}}
+              onCompleted={async () => {
+                await loadOwnProfile();
+                await updateCounts();
+                setCurrentTab('calendario');
+                showToast('Profilo completato, salvato e inviato all\'Admin!');
+              }}
+              onNotify={showToast}
+            />
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // 4. Authenticated User with Class & Complete Profile -> Full ClassHub Workspace (Default Home: Calendario)
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#F5F7FB] text-[#0F172A] font-sans antialiased selection:bg-blue-100 selection:text-blue-900">
-      
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#F7F8FA] text-[#0F172A] font-sans antialiased selection:bg-blue-100 selection:text-blue-900">
+      <ToastBanner message={appToast} />
+
       {/* Update Password Modal from email reset flow */}
       {isPasswordRecoveryActive && (
         <UpdatePasswordModal
@@ -198,8 +430,6 @@ function AppContent() {
           }}
         />
       )}
-      
-
 
       {/* Main App Body */}
       <div className="flex-1 flex overflow-hidden relative">
@@ -257,17 +487,54 @@ function AppContent() {
 
         {/* Dynamic Space View (Home = Calendario) */}
         <div className="flex-1 flex flex-col h-full overflow-hidden pb-20 lg:pb-0">
-          {currentTab === 'calendario' && (
-            <CalendarHome onOpenInterrogationsTab={() => setCurrentTab('interrogazioni')} />
-          )}
-          {currentTab === 'interrogazioni' && <InterrogationsPage />}
-          {currentTab === 'orario' && <TimetablePage />}
-          {currentTab === 'avvisi' && <NoticesPage />}
-          {currentTab === 'materiali' && <MaterialsPage />}
-          {currentTab === 'sondaggi' && <SurveysPage />}
-          {currentTab === 'rappresentanza' && <RepresentationPage />}
-          {currentTab === 'controllo' && <ClassControlPage />}
-          {currentTab === 'account' && <AccountPage />}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={currentTab}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="flex-1 flex flex-col h-full overflow-hidden"
+            >
+              {currentTab === 'calendario' && (
+                <CalendarHome
+                  ownProfile={ownProfileBundle}
+                  onRefreshOwnProfile={loadOwnProfile}
+                  onOpenInterrogationsTab={() => setCurrentTab('interrogazioni')}
+                  onOpenProfileModule={(step?: ProfileModuleStep) => {
+                    setProfileModuleTargetStep(step);
+                    setOpenProfileModuleSignal(true);
+                    setCurrentTab('profilo');
+                  }}
+                />
+              )}
+              {currentTab === 'interrogazioni' && <InterrogationsPage />}
+              {currentTab === 'orario' && <TimetablePage />}
+              {currentTab === 'avvisi' && <NoticesPage />}
+              {currentTab === 'materiali' && <MaterialsPage />}
+              {currentTab === 'sondaggi' && <SurveysPage />}
+              {currentTab === 'rappresentanza' && <RepresentationPage />}
+              {currentTab === 'profilo' && (
+                <StudentProfilePage
+                  autoOpenModule={openProfileModuleSignal}
+                  initialModuleStep={profileModuleTargetStep}
+                  onProfileSynced={async () => {
+                    await loadOwnProfile();
+                    await updateCounts();
+                  }}
+                  onConsumedAutoOpen={() => {
+                    setOpenProfileModuleSignal(false);
+                    setProfileModuleTargetStep(undefined);
+                  }}
+                />
+              )}
+              {currentTab === 'studenti' && (
+                <AdminStudentsPage onProfilesSeen={updateCounts} />
+              )}
+              {currentTab === 'controllo' && <ClassControlPage />}
+              {currentTab === 'account' && <AccountPage />}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </div>
 
@@ -301,3 +568,4 @@ export default function App() {
     </AuthProvider>
   );
 }
+

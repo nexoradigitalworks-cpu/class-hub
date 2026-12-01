@@ -47,6 +47,7 @@ export default defineConfig(() => {
         workbox: {
           // Precache only static UI assets (HTML, CSS, JS, Fonts, Icons)
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: '/index.html',
           // Explicitly forbid caching of Supabase or API endpoints to protect private auth & data
           navigateFallbackDenylist: [/^\/api/, /supabase\.co/, /supabase/i],

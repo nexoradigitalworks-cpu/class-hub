@@ -1,5 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { eventsAdapter, interrogationsAdapter } from './adapters';
+import { eventsAdapter, interrogationsAdapter, isValidUUID } from './adapters';
 import { UserProfile } from '../types';
 import { logger } from '../utils/logger';
 
@@ -47,6 +47,11 @@ export async function processScheduledReminders(profile: UserProfile): Promise<n
 
   let remindersSent = 0;
   const localSentSet = getSentRemindersLocal(profile.uid);
+  const canUseCloudReminders =
+    isSupabaseConfigured &&
+    Boolean(supabase) &&
+    isValidUUID(profile.uid) &&
+    isValidUUID(classId);
 
   try {
     // 1. Fetch events and interrogations
@@ -72,7 +77,7 @@ export async function processScheduledReminders(profile: UserProfile): Promise<n
 
       // Check remote database deduplication log
       let alreadySentRemote = false;
-      if (isSupabaseConfigured && supabase) {
+      if (canUseCloudReminders && supabase && isValidUUID(ev.id)) {
         const { data: logEntry } = await (supabase as any)
           .from('scheduled_reminders_log')
           .select('id')
@@ -96,7 +101,7 @@ export async function processScheduledReminders(profile: UserProfile): Promise<n
       const body = `${ev.title}${ev.subject ? ' (' + ev.subject + ')' : ''}`;
 
       // Dispatch push notification
-      if (isSupabaseConfigured && supabase) {
+      if (canUseCloudReminders && supabase && isValidUUID(ev.id)) {
         await supabase.functions.invoke('send-push-notification', {
           body: {
             classId: classId,
@@ -138,7 +143,7 @@ export async function processScheduledReminders(profile: UserProfile): Promise<n
       if (localSentSet.has(reminderKey)) continue;
 
       let alreadySentRemote = false;
-      if (isSupabaseConfigured && supabase) {
+      if (canUseCloudReminders && supabase && isValidUUID(inter.id)) {
         const { data: logEntry } = await (supabase as any)
           .from('scheduled_reminders_log')
           .select('id')
@@ -162,7 +167,7 @@ export async function processScheduledReminders(profile: UserProfile): Promise<n
         ? `Sei iscritto come volontario per ${inter.subject}. Preparati per la prova!`
         : `Interrogazione programmata di ${inter.subject}.`;
 
-      if (isSupabaseConfigured && supabase) {
+      if (canUseCloudReminders && supabase && isValidUUID(inter.id)) {
         await supabase.functions.invoke('send-push-notification', {
           body: {
             classId: classId,

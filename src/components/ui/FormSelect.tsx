@@ -43,23 +43,23 @@ export const FormSelect: React.FC<FormSelectProps> = ({
   }
 
   return (
-    <div className={`w-full ${className}`}>
+    <div className={`w-full min-w-0 ${className}`}>
       {label && (
         <label className="block text-xs font-bold text-slate-700 mb-1.5 tracking-tight">
           {label} {required && <span className="text-red-500">*</span>}
         </label>
       )}
 
-      <div className="relative w-full">
+      <div className="relative w-full min-w-0">
         <select
           value={value}
           disabled={disabled}
           required={required}
           onChange={(e) => onChange(e.target.value)}
-          className={`w-full bg-white border border-slate-200 text-slate-900 rounded-xl font-medium transition shadow-2xs appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 ${
+          className={`block w-full min-w-0 max-w-full box-border bg-white border border-slate-200 text-slate-900 rounded-xl font-medium transition shadow-2xs appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 ${
             compact 
-              ? 'h-8 pl-2.5 pr-7 text-xs bg-slate-50/80 hover:bg-white border-slate-200/80 rounded-lg text-slate-700 shadow-none hover:border-slate-300' 
-              : 'h-11 pl-3.5 pr-10 text-sm'
+              ? 'h-9 sm:h-8 pl-2.5 pr-7 text-sm sm:text-xs bg-slate-50/80 hover:bg-white border-slate-200/80 rounded-lg text-slate-700 shadow-none hover:border-slate-300' 
+              : 'h-[44px] sm:h-[42px] pl-3 sm:pl-3.5 pr-9 sm:pr-10 text-base sm:text-sm'
           } ${disabled ? 'bg-slate-50 text-slate-400 cursor-not-allowed' : 'hover:border-slate-300'}`}
         >
           {placeholder && (

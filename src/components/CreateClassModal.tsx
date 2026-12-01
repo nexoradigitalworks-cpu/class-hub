@@ -111,7 +111,7 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
               )}
 
               <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
+                <div className="w-full min-w-0">
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Nome della classe *
                   </label>
@@ -123,11 +123,11 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
                     required
                     disabled={loading}
                     autoFocus
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
                   />
                 </div>
 
-                <div>
+                <div className="w-full min-w-0">
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Scuola / Istituto (Opzionale)
                   </label>
@@ -137,11 +137,11 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
                     onChange={(e) => setSchoolName(e.target.value)}
                     placeholder="Es. Liceo Leonardo da Vinci"
                     disabled={loading}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
                   />
                 </div>
 
-                <div>
+                <div className="w-full min-w-0">
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Anno Scolastico
                   </label>
@@ -151,7 +151,7 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
                     onChange={(e) => setAcademicYear(e.target.value)}
                     placeholder="2026/2027"
                     disabled={loading}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
                   />
                 </div>
 

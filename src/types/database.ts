@@ -579,6 +579,114 @@ export interface Database {
         };
         Relationships: [];
       };
+      student_profiles: {
+        Row: {
+          user_id: string;
+          birth_date: string | null;
+          birth_place: string | null;
+          phone: string | null;
+          residence_city: string | null;
+          apple_calendar_enabled: boolean;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          user_id: string;
+          birth_date?: string | null;
+          birth_place?: string | null;
+          phone?: string | null;
+          residence_city?: string | null;
+          apple_calendar_enabled?: boolean;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          user_id?: string;
+          birth_date?: string | null;
+          birth_place?: string | null;
+          phone?: string | null;
+          residence_city?: string | null;
+          apple_calendar_enabled?: boolean;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      student_family_contacts: {
+        Row: {
+          id: string;
+          student_id: string;
+          first_name: string;
+          last_name: string;
+          relation_type: 'GENITORE' | 'TUTORE' | 'ALTRO';
+          relation_label: string | null;
+          phone: string;
+          email: string;
+          is_primary: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          student_id: string;
+          first_name: string;
+          last_name?: string;
+          relation_type?: 'GENITORE' | 'TUTORE' | 'ALTRO';
+          relation_label?: string | null;
+          phone?: string;
+          email?: string;
+          is_primary?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          student_id?: string;
+          first_name?: string;
+          last_name?: string;
+          relation_type?: 'GENITORE' | 'TUTORE' | 'ALTRO';
+          relation_label?: string | null;
+          phone?: string;
+          email?: string;
+          is_primary?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      student_sensitive_info: {
+        Row: {
+          user_id: string;
+          allergies: string | null;
+          medical_notes: string | null;
+          important_notes: string | null;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          user_id: string;
+          allergies?: string | null;
+          medical_notes?: string | null;
+          important_notes?: string | null;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          user_id?: string;
+          allergies?: string | null;
+          medical_notes?: string | null;
+          important_notes?: string | null;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -634,6 +742,13 @@ export interface Database {
           p_user_id?: string;
         };
         Returns: ClassRole;
+      };
+      is_admin_of_student: {
+        Args: {
+          p_student_id: string;
+          p_viewer_id?: string;
+        };
+        Returns: boolean;
       };
     };
     Enums: {

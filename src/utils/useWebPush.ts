@@ -3,6 +3,7 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { logger } from './logger';
 import { PushPreferences } from '../types';
+import { isValidUUID } from '../services/adapters';
 
 export const DEFAULT_PUSH_PREFERENCES: PushPreferences = {
   verifiche: true,
@@ -62,12 +63,12 @@ export function useWebPush() {
     }
 
     // Also check Supabase push_subscriptions preferences if available
-    if (isSupabaseConfigured && supabase && profile?.classId) {
+    if (isSupabaseConfigured && supabase && isValidUUID(currentUser.uid) && isValidUUID(profile?.classId)) {
       (supabase as any)
         .from('push_subscriptions')
         .select('preferences')
         .eq('user_id', currentUser.uid)
-        .eq('class_id', profile.classId)
+        .eq('class_id', profile!.classId)
         .maybeSingle()
         .then(({ data }: any) => {
           if (data?.preferences && typeof data.preferences === 'object') {
@@ -115,13 +116,13 @@ export function useWebPush() {
       localStorage.setItem(`classhub_push_prefs_${currentUser.uid}`, JSON.stringify(updated));
     }
 
-    if (isSupabaseConfigured && supabase && currentUser?.uid && profile?.classId) {
+    if (isSupabaseConfigured && supabase && isValidUUID(currentUser?.uid) && isValidUUID(profile?.classId)) {
       try {
         await (supabase as any)
           .from('push_subscriptions')
           .update({ preferences: updated, updated_at: new Date().toISOString() })
-          .eq('user_id', currentUser.uid)
-          .eq('class_id', profile.classId);
+          .eq('user_id', currentUser!.uid)
+          .eq('class_id', profile!.classId);
         return true;
       } catch (err: any) {
         logger.push('warn', 'Errore aggiornamento preferenze push cloud', { error: err?.message });
@@ -166,7 +167,7 @@ export function useWebPush() {
       });
 
       // Save subscription in Supabase table 'push_subscriptions'
-      if (isSupabaseConfigured && supabase) {
+      if (isSupabaseConfigured && supabase && isValidUUID(currentUser.uid) && isValidUUID(profile.classId)) {
         const { data: memberCheck, error: memberErr } = await (supabase as any)
           .from('class_members')
           .select('role')
@@ -239,12 +240,12 @@ export function useWebPush() {
       }
 
       // Remove from Supabase
-      if (isSupabaseConfigured && supabase && profile?.classId) {
+      if (isSupabaseConfigured && supabase && isValidUUID(currentUser.uid) && isValidUUID(profile?.classId)) {
         await (supabase as any)
           .from('push_subscriptions')
           .delete()
           .eq('user_id', currentUser.uid)
-          .eq('class_id', profile.classId);
+          .eq('class_id', profile!.classId);
       }
 
       logger.push('info', 'Disattivazione notifiche push completata');
@@ -269,7 +270,7 @@ export function useWebPush() {
 
     try {
       // Tier 1: If Supabase configured, call Edge Function for real web push delivery
-      if (isSupabaseConfigured && supabase && profile?.classId) {
+      if (isSupabaseConfigured && supabase && profile?.classId && isValidUUID(currentUser.uid) && isValidUUID(profile.classId)) {
         const { data, error } = await supabase.functions.invoke('send-push-notification', {
           body: {
             classId: profile.classId,

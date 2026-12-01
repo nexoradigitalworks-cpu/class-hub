@@ -177,12 +177,12 @@ export const DebugConsole: React.FC<Props> = ({ className = '', compact = false 
         </div>
 
         {/* Level and Search filters */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
           {/* Level Filter */}
           <select
             value={selectedLevel}
             onChange={e => setSelectedLevel(e.target.value as LogLevel | 'ALL')}
-            className="bg-slate-800 text-slate-200 border border-slate-700 rounded-xl px-2.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer"
+            className="box-border h-9 sm:h-8 bg-slate-800 text-slate-200 border border-slate-700 rounded-xl px-2.5 py-1 text-sm sm:text-xs focus:outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer"
           >
             <option value="ALL">Livello: Tutti</option>
             <option value="info">Solo Info ({counts.info})</option>
@@ -191,14 +191,14 @@ export const DebugConsole: React.FC<Props> = ({ className = '', compact = false 
           </select>
 
           {/* Search Bar */}
-          <div className="relative flex-1 sm:w-48">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <div className="relative flex-1 min-w-0 sm:w-48">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Filtra testo log..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="w-full bg-slate-800/90 text-slate-200 placeholder:text-slate-500 border border-slate-700 rounded-xl pl-8 pr-2.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-purple-500"
+              className="block w-full min-w-0 max-w-full box-border h-9 sm:h-8 bg-slate-800/90 text-slate-200 placeholder:text-slate-500 border border-slate-700 rounded-xl pl-8 pr-2.5 py-1 text-sm sm:text-xs focus:outline-none focus:ring-1 focus:ring-purple-500"
             />
           </div>
         </div>

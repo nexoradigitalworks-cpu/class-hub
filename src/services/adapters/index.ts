@@ -15,9 +15,11 @@ import {
   UserProfile, CalendarEvent, Interrogation, Notice, 
   MaterialItem, Survey, RepresentationItem, TimetableSlot, 
   SubjectItem, Classroom, ClassMember, UserMembership, UserRole,
-  VolunteerSlot
+  VolunteerSlot, StudentPersonalDetails, StudentFamilyContact,
+  StudentSensitiveInfo, StudentProfileBundle, StudentDirectoryEntry
 } from '../../types';
 import { formatVolunteerName } from '../../utils/formatters';
+import { calculateProfileCompletion } from '../../utils/profileCompletion';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function isValidUUID(id: string | null | undefined): boolean {
@@ -102,7 +104,7 @@ export const authAdapter = {
   },
 
   async updateProfileAvatar(uid: string, avatarId: string): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(uid)) {
       const user = localStore.getUser(uid);
       if (user) {
         localStore.saveUser({ ...user, avatarId });
@@ -121,7 +123,7 @@ export const authAdapter = {
   },
 
   async saveProfile(profile: UserProfile): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(profile.uid)) {
       localStore.saveUser(profile);
       return;
     }
@@ -133,7 +135,7 @@ export const authAdapter = {
         first_name: profile.firstName,
         last_name: profile.lastName,
         avatar_id: profile.avatarId,
-        active_class_id: profile.activeClassId || null
+        active_class_id: profile.activeClassId && isValidUUID(profile.activeClassId) ? profile.activeClassId : null
       })
       .eq('id', profile.uid);
 
@@ -395,7 +397,7 @@ export const classAdapter = {
   },
 
   async updateUserRole(classId: string, targetUid: string, newRole: UserRole): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || !isValidUUID(targetUid) || classId === 'cls-dev-test') {
       localStore.updateUserRole(targetUid, newRole);
       return;
     }
@@ -412,7 +414,7 @@ export const classAdapter = {
   },
 
   async leaveClass(userId: string, classId: string): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(userId) || !isValidUUID(classId) || classId === 'cls-dev-test') {
       localStore.removeUserMembership(userId, classId);
       return;
     }
@@ -483,11 +485,11 @@ export const eventsAdapter = {
 
     try {
       let query = supabase.from('events').select('*, profiles(first_name, last_name)');
-      if (classId && userId && isValidUUID(classId)) {
+      if (classId && userId && isValidUUID(classId) && isValidUUID(userId)) {
         query = query.or(`class_id.eq.${classId},and(is_personal.eq.true,author_id.eq.${userId})`);
       } else if (classId && isValidUUID(classId)) {
         query = query.eq('class_id', classId);
-      } else if (userId) {
+      } else if (userId && isValidUUID(userId)) {
         query = query.eq('is_personal', true).eq('author_id', userId);
       } else {
         return [];
@@ -502,11 +504,11 @@ export const eventsAdapter = {
       } else if (error) {
         // Fallback retry without profiles join if PostgREST schema cache is refreshing
         let fallbackQuery = supabase.from('events').select('*');
-        if (classId && userId && isValidUUID(classId)) {
+        if (classId && userId && isValidUUID(classId) && isValidUUID(userId)) {
           fallbackQuery = fallbackQuery.or(`class_id.eq.${classId},and(is_personal.eq.true,author_id.eq.${userId})`);
         } else if (classId && isValidUUID(classId)) {
           fallbackQuery = fallbackQuery.eq('class_id', classId);
-        } else if (userId) {
+        } else if (userId && isValidUUID(userId)) {
           fallbackQuery = fallbackQuery.eq('is_personal', true).eq('author_id', userId);
         }
         const fallbackRes = await fallbackQuery.order('event_date', { ascending: true });
@@ -548,7 +550,12 @@ export const eventsAdapter = {
   },
 
   async addEvent(event: Omit<CalendarEvent, 'id' | 'createdAt'>): Promise<CalendarEvent> {
-    if (!isSupabaseConfigured || !supabase || (!event.isPersonal && (!isValidUUID(event.classId || '') || event.classId === 'cls-dev-test'))) {
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !isValidUUID(event.authorId) ||
+      (!event.isPersonal && (!isValidUUID(event.classId || '') || event.classId === 'cls-dev-test'))
+    ) {
       return localStore.addEvent(event);
     }
 
@@ -767,7 +774,14 @@ export const interrogationsAdapter = {
     interrogation: Omit<Interrogation, 'id' | 'volunteers' | 'volunteerIds' | 'status'>,
     creatorUid: string
   ): Promise<Interrogation> {
-    if (!isSupabaseConfigured || !supabase || !interrogation.classId || !isValidUUID(interrogation.classId) || interrogation.classId === 'cls-dev-test') {
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !interrogation.classId ||
+      !isValidUUID(interrogation.classId) ||
+      interrogation.classId === 'cls-dev-test' ||
+      !isValidUUID(creatorUid)
+    ) {
       return localStore.addInterrogation(interrogation);
     }
 
@@ -884,7 +898,7 @@ export const interrogationsAdapter = {
   ): Promise<{ success: boolean; message: string }> {
     logger.adapter('info', `Richiesta cambio volontario per interrogazione ${interrogationId}`, { userId: user.uid, userName: user.name });
 
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(interrogationId)) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(interrogationId) || !isValidUUID(user.uid)) {
       return localStore.toggleVolunteer(interrogationId, user);
     }
 
@@ -1202,7 +1216,14 @@ export const noticesAdapter = {
   },
 
   async addNotice(notice: Omit<Notice, 'id'>, authorUid: string): Promise<Notice> {
-    if (!isSupabaseConfigured || !supabase || !notice.classId || !isValidUUID(notice.classId) || notice.classId === 'cls-dev-test') {
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !notice.classId ||
+      !isValidUUID(notice.classId) ||
+      notice.classId === 'cls-dev-test' ||
+      !isValidUUID(authorUid)
+    ) {
       return localStore.addNotice(notice);
     }
 
@@ -1373,7 +1394,14 @@ export const materialsAdapter = {
     fileObject?: File | Blob | null,
     uploaderUid?: string
   ): Promise<MaterialItem> {
-    if (!isSupabaseConfigured || !supabase || !material.classId || !isValidUUID(material.classId) || material.classId === 'cls-dev-test') {
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !material.classId ||
+      !isValidUUID(material.classId) ||
+      material.classId === 'cls-dev-test' ||
+      (uploaderUid !== undefined && !isValidUUID(uploaderUid))
+    ) {
       return localStore.addMaterial(material);
     }
 
@@ -1618,7 +1646,7 @@ export const timetableAdapter = {
 
   async addSubject(item: Omit<SubjectItem, 'id'>, classId?: string): Promise<SubjectItem> {
     const effectiveClassId = item.classId || classId;
-    if (!isSupabaseConfigured || !supabase || !effectiveClassId) {
+    if (!isSupabaseConfigured || !supabase || !effectiveClassId || !isValidUUID(effectiveClassId) || effectiveClassId === 'cls-dev-test') {
       return localStore.addSubject(item);
     }
 
@@ -1653,7 +1681,7 @@ export const timetableAdapter = {
   },
 
   async updateSubject(id: string, updates: Partial<SubjectItem>): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.updateSubject(id, updates);
       return;
     }
@@ -1674,7 +1702,7 @@ export const timetableAdapter = {
   },
 
   async deleteSubject(id: string): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteSubject(id);
       return;
     }
@@ -1760,12 +1788,15 @@ export const surveysAdapter = {
     survey: Omit<Survey, 'id' | 'createdAt' | 'totalVotes'>, 
     authorUid: string
   ): Promise<Survey> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !survey.classId ||
+      !isValidUUID(survey.classId) ||
+      survey.classId === 'cls-dev-test' ||
+      !isValidUUID(authorUid)
+    ) {
       return localStore.addSurvey(survey);
-    }
-
-    if (!survey.classId || !isValidUUID(survey.classId)) {
-      throw new Error('Nessuna classe attiva selezionata.');
     }
 
     // 1. Create survey record
@@ -1836,7 +1867,7 @@ export const surveysAdapter = {
   },
 
   async voteSurvey(surveyId: string, optionId: string, userId: string): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(surveyId) || !isValidUUID(optionId) || !isValidUUID(userId)) {
       localStore.voteSurvey(surveyId, optionId, userId);
       return;
     }
@@ -1864,7 +1895,7 @@ export const surveysAdapter = {
   },
 
   async toggleSurveyStatus(surveyId: string, currentStatus?: 'OPEN' | 'CLOSED'): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(surveyId)) {
       localStore.toggleSurveyStatus(surveyId);
       return;
     }
@@ -1882,7 +1913,7 @@ export const surveysAdapter = {
   },
 
   async deleteSurvey(id: string): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteSurvey(id);
       return;
     }
@@ -1955,12 +1986,15 @@ export const representationAdapter = {
     item: Omit<RepresentationItem, 'id'>, 
     authorUid: string
   ): Promise<RepresentationItem> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !item.classId ||
+      !isValidUUID(item.classId) ||
+      item.classId === 'cls-dev-test' ||
+      !isValidUUID(authorUid)
+    ) {
       return localStore.addRepresentationItem(item);
-    }
-
-    if (!item.classId || !isValidUUID(item.classId)) {
-      throw new Error('Nessuna classe attiva selezionata.');
     }
 
     const { data, error } = await supabase
@@ -2002,7 +2036,7 @@ export const representationAdapter = {
   },
 
   async updateRepresentationStatus(id: string, status: RepresentationItem['status']): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.updateRepresentationStatus(id, status);
       return;
     }
@@ -2019,7 +2053,7 @@ export const representationAdapter = {
   },
 
   async deleteRepresentationItem(id: string): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteRepresentationItem(id);
       return;
     }
@@ -2032,6 +2066,587 @@ export const representationAdapter = {
     if (error) {
       logger.adapter('error', 'Errore eliminazione richiesta rappresentanza', { error: error.message });
       throw new Error(error.message);
+    }
+  }
+};
+
+// ============================================================================
+// 10. STUDENT PROFILE & ADMIN DIRECTORY ADAPTER (STRICT PRIVACY ISOLATION)
+// ============================================================================
+function assertCanAccessStudentProfile(
+  targetUserId: string,
+  viewerUserId: string,
+  viewerRole: UserRole
+) {
+  if (viewerUserId === targetUserId) return;
+  if (viewerRole === 'ADMIN') return;
+  throw new Error('Accesso negato: puoi consultare o modificare solo il tuo profilo studente.');
+}
+
+function mapFamilyRow(r: any): StudentFamilyContact {
+  return {
+    id: r.id,
+    studentId: r.student_id,
+    firstName: r.first_name || '',
+    lastName: r.last_name || '',
+    relationType: (r.relation_type || 'GENITORE') as StudentFamilyContact['relationType'],
+    relationLabel: r.relation_label || undefined,
+    phone: r.phone || '',
+    email: r.email || '',
+    isPrimary: Boolean(r.is_primary),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  };
+}
+
+export const studentProfileAdapter = {
+  async getStudentProfile(
+    targetUserId: string,
+    viewerUserId: string,
+    viewerRole: UserRole,
+    activeClassId?: string | null,
+    className?: string | null
+  ): Promise<StudentProfileBundle> {
+    assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+
+    const useLocal = !isSupabaseConfigured || !supabase || !isValidUUID(targetUserId);
+
+    if (useLocal) {
+      const user = localStore.getUser(targetUserId);
+      const details = localStore.getStudentPersonalDetails(targetUserId);
+      const familyContacts = localStore.getStudentFamilyContacts(targetUserId);
+      const sensitiveInfo = localStore.getStudentSensitiveInfo(targetUserId);
+      const firstName = user?.firstName || 'Studente';
+      const lastName = user?.lastName || '';
+      const email = user?.email || '';
+      const completion = calculateProfileCompletion({
+        firstName,
+        lastName,
+        email,
+        details,
+        familyContacts,
+        sensitiveInfo
+      });
+
+      return {
+        userId: targetUserId,
+        firstName,
+        lastName,
+        fullName: `${firstName} ${lastName}`.trim(),
+        email,
+        avatarId: user?.avatarId || 'avatar-blue',
+        role: user?.role || 'STUDENT',
+        classId: activeClassId || user?.classId || null,
+        className: className || user?.className || null,
+        details,
+        familyContacts,
+        sensitiveInfo,
+        completion
+      };
+    }
+
+    // Cloud Supabase mode (RLS strictly enforces owner or class admin)
+    try {
+      const [baseRes, memberRes, detailsRes, familyRes, sensitiveRes] = await Promise.all([
+        supabase!.from('profiles').select('*').eq('id', targetUserId).maybeSingle(),
+        activeClassId && isValidUUID(activeClassId)
+          ? supabase!
+              .from('class_members')
+              .select('role')
+              .eq('class_id', activeClassId)
+              .eq('user_id', targetUserId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+        supabase!.from('student_profiles').select('*').eq('user_id', targetUserId).maybeSingle(),
+        supabase!
+          .from('student_family_contacts')
+          .select('*')
+          .eq('student_id', targetUserId)
+          .order('is_primary', { ascending: false })
+          .order('created_at', { ascending: true }),
+        supabase!.from('student_sensitive_info').select('*').eq('user_id', targetUserId).maybeSingle()
+      ]);
+
+      const base = baseRes.data as any;
+      const detailsRow = detailsRes.data as any;
+      const sensitiveRow = sensitiveRes.data as any;
+      const familyContacts = ((familyRes.data as any[]) || []).map(mapFamilyRow);
+
+      const details: StudentPersonalDetails = detailsRow
+        ? {
+            userId: targetUserId,
+            birthDate: detailsRow.birth_date || undefined,
+            birthPlace: detailsRow.birth_place || undefined,
+            phone: detailsRow.phone || undefined,
+            residenceCity: detailsRow.residence_city || undefined,
+            appleCalendarEnabled: Boolean(detailsRow.apple_calendar_enabled),
+            updatedBy: detailsRow.updated_by || undefined,
+            updatedAt: detailsRow.updated_at || undefined
+          }
+        : { userId: targetUserId, appleCalendarEnabled: false };
+
+      const sensitiveInfo: StudentSensitiveInfo | null = sensitiveRow
+        ? {
+            userId: targetUserId,
+            allergies: sensitiveRow.allergies || undefined,
+            medicalNotes: sensitiveRow.medical_notes || undefined,
+            importantNotes: sensitiveRow.important_notes || undefined,
+            updatedBy: sensitiveRow.updated_by || undefined,
+            updatedAt: sensitiveRow.updated_at || undefined
+          }
+        : null;
+
+      const firstName = base?.first_name || 'Studente';
+      const lastName = base?.last_name || '';
+      const email = base?.email || '';
+      const memberRole = ((memberRes as any)?.data?.role as UserRole) || 'STUDENT';
+
+      const completion = calculateProfileCompletion({
+        firstName,
+        lastName,
+        email,
+        details,
+        familyContacts,
+        sensitiveInfo
+      });
+
+      return {
+        userId: targetUserId,
+        firstName,
+        lastName,
+        fullName: `${firstName} ${lastName}`.trim(),
+        email,
+        avatarId: base?.avatar_id || 'avatar-blue',
+        role: memberRole,
+        classId: activeClassId || base?.active_class_id || null,
+        className: className || null,
+        details,
+        familyContacts,
+        sensitiveInfo,
+        completion
+      };
+    } catch (err: any) {
+      logger.adapter('error', 'Errore caricamento profilo studente cloud', { error: err?.message });
+      throw new Error(err?.message || 'Impossibile caricare il profilo studente.');
+    }
+  },
+
+  async saveStudentDetails(
+    targetUserId: string,
+    viewerUserId: string,
+    viewerRole: UserRole,
+    updates: Partial<StudentPersonalDetails>
+  ): Promise<StudentPersonalDetails> {
+    assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
+      return localStore.upsertStudentPersonalDetails(targetUserId, updates, viewerUserId);
+    }
+
+    const payload = {
+      user_id: targetUserId,
+      birth_date: updates.birthDate ? updates.birthDate : null,
+      birth_place: updates.birthPlace?.trim() || null,
+      phone: updates.phone?.trim() || null,
+      residence_city: updates.residenceCity?.trim() || null,
+      apple_calendar_enabled: updates.appleCalendarEnabled ?? false,
+      updated_by: isValidUUID(viewerUserId) ? viewerUserId : null,
+      updated_at: new Date().toISOString()
+    };
+
+    const { data, error } = await supabase
+      .from('student_profiles')
+      .upsert(payload, { onConflict: 'user_id' })
+      .select()
+      .single();
+
+    if (error || !data) {
+      logger.adapter('error', 'Errore salvataggio dati anagrafici studente', { error: error?.message });
+      throw new Error(error?.message || 'Errore durante il salvataggio dei dati anagrafici.');
+    }
+
+    return {
+      userId: data.user_id,
+      birthDate: data.birth_date || undefined,
+      birthPlace: data.birth_place || undefined,
+      phone: data.phone || undefined,
+      residenceCity: data.residence_city || undefined,
+      appleCalendarEnabled: Boolean(data.apple_calendar_enabled),
+      updatedBy: data.updated_by || undefined,
+      updatedAt: data.updated_at
+    };
+  },
+
+  async saveStudentIdentity(
+    targetUserId: string,
+    viewerUserId: string,
+    viewerRole: UserRole,
+    updates: { firstName: string; lastName: string; avatarId?: string }
+  ): Promise<void> {
+    assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    const cleanFirst = updates.firstName.trim();
+    const cleanLast = updates.lastName.trim();
+    if (!cleanFirst) {
+      throw new Error('Il nome non può essere vuoto.');
+    }
+
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
+      localStore.updateProfile(targetUserId, {
+        firstName: cleanFirst,
+        lastName: cleanLast,
+        ...(updates.avatarId ? { avatarId: updates.avatarId } : {})
+      });
+      return;
+    }
+
+    const payload: {
+      first_name: string;
+      last_name: string;
+      updated_at: string;
+      avatar_id?: string;
+    } = {
+      first_name: cleanFirst,
+      last_name: cleanLast,
+      updated_at: new Date().toISOString()
+    };
+    if (updates.avatarId) payload.avatar_id = updates.avatarId;
+
+    const { error } = await supabase
+      .from('profiles')
+      .update(payload)
+      .eq('id', targetUserId);
+
+    if (error) {
+      logger.adapter('error', 'Errore aggiornamento identità studente', { error: error.message });
+      throw new Error(error.message);
+    }
+  },
+
+  async upsertFamilyContact(
+    targetUserId: string,
+    viewerUserId: string,
+    viewerRole: UserRole,
+    contact: Omit<StudentFamilyContact, 'id' | 'studentId'> & { id?: string }
+  ): Promise<StudentFamilyContact> {
+    assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+
+    if (!contact.firstName.trim()) {
+      throw new Error('Inserisci almeno il nome del referente familiare.');
+    }
+    if (!contact.phone.trim() && !contact.email.trim()) {
+      throw new Error('Inserisci almeno un recapito (telefono o email) per il referente.');
+    }
+
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
+      return localStore.upsertStudentFamilyContact(targetUserId, contact);
+    }
+
+    if (contact.isPrimary) {
+      await supabase
+        .from('student_family_contacts')
+        .update({ is_primary: false })
+        .eq('student_id', targetUserId);
+    }
+
+    const payload: Record<string, any> = {
+      student_id: targetUserId,
+      first_name: contact.firstName.trim(),
+      last_name: contact.lastName.trim(),
+      relation_type: contact.relationType,
+      relation_label: contact.relationType === 'ALTRO' ? (contact.relationLabel?.trim() || null) : null,
+      phone: contact.phone.trim(),
+      email: contact.email.trim(),
+      is_primary: Boolean(contact.isPrimary),
+      updated_at: new Date().toISOString()
+    };
+
+    if (contact.id && isValidUUID(contact.id)) {
+      const { data, error } = await supabase
+        .from('student_family_contacts')
+        .update(payload as any)
+        .eq('id', contact.id)
+        .eq('student_id', targetUserId)
+        .select()
+        .single();
+
+      if (error || !data) {
+        throw new Error(error?.message || 'Impossibile aggiornare il referente familiare.');
+      }
+      return mapFamilyRow(data);
+    } else {
+      const { data, error } = await supabase
+        .from('student_family_contacts')
+        .insert(payload as any)
+        .select()
+        .single();
+
+      if (error || !data) {
+        throw new Error(error?.message || 'Impossibile aggiungere il referente familiare.');
+      }
+      return mapFamilyRow(data);
+    }
+  },
+
+  async deleteFamilyContact(
+    targetUserId: string,
+    viewerUserId: string,
+    viewerRole: UserRole,
+    contactId: string
+  ): Promise<void> {
+    assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || !isValidUUID(contactId)) {
+      localStore.deleteStudentFamilyContact(targetUserId, contactId);
+      return;
+    }
+
+    const { error } = await supabase
+      .from('student_family_contacts')
+      .delete()
+      .eq('id', contactId)
+      .eq('student_id', targetUserId);
+
+    if (error) {
+      throw new Error(error.message);
+    }
+  },
+
+  async saveSensitiveInfo(
+    targetUserId: string,
+    viewerUserId: string,
+    viewerRole: UserRole,
+    info: Partial<StudentSensitiveInfo>
+  ): Promise<StudentSensitiveInfo> {
+    assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
+      return localStore.upsertStudentSensitiveInfo(targetUserId, info, viewerUserId);
+    }
+
+    const payload = {
+      user_id: targetUserId,
+      allergies: info.allergies?.trim() || null,
+      medical_notes: info.medicalNotes?.trim() || null,
+      important_notes: info.importantNotes?.trim() || null,
+      updated_by: isValidUUID(viewerUserId) ? viewerUserId : null,
+      updated_at: new Date().toISOString()
+    };
+
+    const { data, error } = await supabase
+      .from('student_sensitive_info')
+      .upsert(payload, { onConflict: 'user_id' })
+      .select()
+      .single();
+
+    if (error || !data) {
+      logger.adapter('error', 'Errore salvataggio informazioni riservate', { error: error?.message });
+      throw new Error(error?.message || 'Errore durante il salvataggio delle informazioni riservate.');
+    }
+
+    return {
+      userId: data.user_id,
+      allergies: data.allergies || undefined,
+      medicalNotes: data.medical_notes || undefined,
+      importantNotes: data.important_notes || undefined,
+      updatedBy: data.updated_by || undefined,
+      updatedAt: data.updated_at
+    };
+  },
+
+  async markProfileCompleted(
+    targetUserId: string,
+    viewerUserId: string,
+    viewerRole: UserRole,
+    currentDetails?: Partial<StudentPersonalDetails>
+  ): Promise<string> {
+    assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    const nowIso = new Date().toISOString();
+
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
+      const saved = localStore.upsertStudentPersonalDetails(
+        targetUserId,
+        {
+          ...currentDetails,
+          updatedAt: nowIso
+        },
+        viewerUserId
+      );
+      return saved.updatedAt || nowIso;
+    }
+
+    const payload = {
+      user_id: targetUserId,
+      birth_date: currentDetails?.birthDate ? currentDetails.birthDate : null,
+      birth_place: currentDetails?.birthPlace?.trim() || null,
+      phone: currentDetails?.phone?.trim() || null,
+      residence_city: currentDetails?.residenceCity?.trim() || null,
+      apple_calendar_enabled: currentDetails?.appleCalendarEnabled ?? false,
+      updated_by: isValidUUID(viewerUserId) ? viewerUserId : null,
+      updated_at: nowIso
+    };
+
+    const { data, error } = await supabase
+      .from('student_profiles')
+      .upsert(payload, { onConflict: 'user_id' })
+      .select('updated_at')
+      .single();
+
+    if (error) {
+      logger.adapter('error', 'Errore conferma completamento profilo studente', { error: error.message });
+      throw new Error(error.message);
+    }
+
+    return data?.updated_at || nowIso;
+  },
+
+  /**
+   * Admin-only directory of students in a class.
+   * Never loads sensitive info in the list view (loaded on demand per selected student).
+   */
+  async getClassStudentsDirectory(
+    classId: string,
+    viewerRole: UserRole
+  ): Promise<StudentDirectoryEntry[]> {
+    if (viewerRole !== 'ADMIN') {
+      throw new Error('Area riservata: solo gli Admin di classe possono consultare l\'elenco profili studenti.');
+    }
+
+    const members = await classAdapter.getMembersOfClass(classId);
+    if (members.length === 0) return [];
+
+    const useLocal = !isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test';
+
+    if (useLocal) {
+      return members.map((m) => {
+        const details = localStore.getStudentPersonalDetails(m.userId);
+        const family = localStore.getStudentFamilyContacts(m.userId);
+        const completion = calculateProfileCompletion({
+          firstName: m.firstName,
+          lastName: m.lastName,
+          email: m.email,
+          details,
+          familyContacts: family
+        });
+
+        return {
+          userId: m.userId,
+          firstName: m.firstName,
+          lastName: m.lastName,
+          fullName: `${m.firstName} ${m.lastName}`.trim(),
+          email: m.email,
+          avatarId: m.avatarId,
+          role: m.role,
+          joinedAt: m.joinedAt,
+          birthDate: details.birthDate,
+          phone: details.phone,
+          updatedAt: details.updatedAt,
+          familyCount: family.length,
+          completion
+        };
+      });
+    }
+
+    try {
+      const userIds = members.map(m => m.userId).filter(isValidUUID);
+      if (userIds.length === 0) return [];
+
+      const [profilesRes, familyRes] = await Promise.all([
+        supabase!
+          .from('student_profiles')
+          .select('user_id, birth_date, birth_place, phone, updated_at')
+          .in('user_id', userIds),
+        supabase!
+          .from('student_family_contacts')
+          .select('id, student_id, first_name, phone, email, updated_at')
+          .in('student_id', userIds)
+      ]);
+
+      const detailsByUser = new Map<string, any>();
+      ((profilesRes.data as any[]) || []).forEach(r => detailsByUser.set(r.user_id, r));
+
+      const familyByStudent = new Map<string, StudentFamilyContact[]>();
+      const latestFamilyUpdateByStudent = new Map<string, string>();
+      ((familyRes.data as any[]) || []).forEach(r => {
+        const list = familyByStudent.get(r.student_id) || [];
+        list.push({
+          id: r.id,
+          studentId: r.student_id,
+          firstName: r.first_name || '',
+          lastName: '',
+          relationType: 'GENITORE',
+          phone: r.phone || '',
+          email: r.email || '',
+          updatedAt: r.updated_at
+        });
+        familyByStudent.set(r.student_id, list);
+        const prevUpdated = latestFamilyUpdateByStudent.get(r.student_id);
+        if (r.updated_at && (!prevUpdated || r.updated_at > prevUpdated)) {
+          latestFamilyUpdateByStudent.set(r.student_id, r.updated_at);
+        }
+      });
+
+      return members.map((m) => {
+        const rawDetails = detailsByUser.get(m.userId);
+        const details: StudentPersonalDetails = rawDetails
+          ? {
+              userId: m.userId,
+              birthDate: rawDetails.birth_date || undefined,
+              birthPlace: rawDetails.birth_place || undefined,
+              phone: rawDetails.phone || undefined,
+              updatedAt: rawDetails.updated_at || undefined
+            }
+          : { userId: m.userId };
+        const family = familyByStudent.get(m.userId) || [];
+        const familyUpdated = latestFamilyUpdateByStudent.get(m.userId);
+        const latestUpdate =
+          details.updatedAt && familyUpdated
+            ? details.updatedAt > familyUpdated
+              ? details.updatedAt
+              : familyUpdated
+            : details.updatedAt || familyUpdated;
+
+        const completion = calculateProfileCompletion({
+          firstName: m.firstName,
+          lastName: m.lastName,
+          email: m.email,
+          details,
+          familyContacts: family
+        });
+
+        return {
+          userId: m.userId,
+          firstName: m.firstName,
+          lastName: m.lastName,
+          fullName: `${m.firstName} ${m.lastName}`.trim(),
+          email: m.email,
+          avatarId: m.avatarId,
+          role: m.role,
+          joinedAt: m.joinedAt,
+          birthDate: details.birthDate,
+          phone: details.phone,
+          updatedAt: latestUpdate,
+          familyCount: family.length,
+          completion
+        };
+      });
+    } catch (err: any) {
+      logger.adapter('warn', 'Errore caricamento directory studenti cloud', { error: err?.message });
+      return members.map((m) => ({
+        userId: m.userId,
+        firstName: m.firstName,
+        lastName: m.lastName,
+        fullName: `${m.firstName} ${m.lastName}`.trim(),
+        email: m.email,
+        avatarId: m.avatarId,
+        role: m.role,
+        joinedAt: m.joinedAt,
+        familyCount: 0,
+        completion: calculateProfileCompletion({
+          firstName: m.firstName,
+          lastName: m.lastName,
+          email: m.email
+        })
+      }));
     }
   }
 };

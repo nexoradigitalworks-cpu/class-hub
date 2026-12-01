@@ -166,7 +166,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   };
 
   return (
-    <div className={`relative ${isOpen ? 'z-[100]' : 'z-10'} w-full ${className}`} ref={containerRef} onKeyDown={handleKeyDown}>
+    <div className={`relative ${isOpen ? 'z-[100]' : 'z-10'} w-full min-w-0 ${className}`} ref={containerRef} onKeyDown={handleKeyDown}>
       {label && (
         <label className="block text-xs font-bold text-slate-700 mb-1.5 tracking-tight">
           {label}
@@ -178,8 +178,8 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen(!isOpen)}
-        className={`w-full flex items-center justify-between gap-2.5 rounded-xl transition-all select-none text-left border ${
-          compact ? 'px-3 py-1.5 text-xs h-[38px]' : 'px-3.5 py-2.5 text-sm h-11'
+        className={`w-full min-w-0 max-w-full box-border flex items-center justify-between gap-2.5 rounded-xl transition-all select-none text-left border ${
+          compact ? 'px-3 py-1.5 text-sm sm:text-xs h-9 sm:h-[38px]' : 'px-3 sm:px-3.5 py-2 text-base sm:text-sm h-[44px] sm:h-[42px]'
         } ${
           disabled
             ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
@@ -257,7 +257,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={searchPlaceholder}
-                    className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-slate-200 rounded-xl placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-9 sm:h-8 pl-8 pr-8 py-1.5 text-base sm:text-xs bg-white border border-slate-200 rounded-xl placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                   />
                   {searchQuery && (
                     <button

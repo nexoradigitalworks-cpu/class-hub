@@ -233,7 +233,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           )}
 
           {/* Titolo Attività */}
-          <div>
+          <div className="w-full min-w-0">
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
               Titolo dell'Attività <span className="text-red-500">*</span>
             </label>
@@ -242,15 +242,15 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition shadow-2xs"
+              className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition shadow-2xs"
               placeholder={isPersonal ? "Es. Ripasso per verifica di Matematica..." : "Es. Verifica scritta di Storia dell'Arte..."}
             />
           </div>
 
           {/* Sezione Collettiva: Materia e Tipologia */}
           {!isPersonal && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 [&>*]:min-w-0">
+              <div className="w-full min-w-0">
                 <FormSelect
                   label="Materia Scolastica"
                   value={subject}
@@ -259,7 +259,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                   required
                 />
               </div>
-              <div>
+              <div className="w-full min-w-0">
                 <FormSelect
                   label="Tipo di Attività"
                   value={type}
@@ -272,8 +272,8 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           )}
 
           {/* Data e Orari */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 [&>*]:min-w-0">
+            <div className="w-full min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 Data <span className="text-red-500">*</span>
               </label>
@@ -282,51 +282,51 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                 required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs cursor-pointer"
+                className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
               />
             </div>
-            <div>
+            <div className="w-full min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">Ora Inizio</label>
               <input
                 type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs cursor-pointer"
+                className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
               />
             </div>
-            <div>
+            <div className="w-full min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">Ora Fine</label>
               <input
                 type="time"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs cursor-pointer"
+                className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
               />
             </div>
           </div>
 
           {/* Docente (per eventi di classe) */}
           {!isPersonal && (
-            <div>
+            <div className="w-full min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">Docente di Riferimento</label>
               <input
                 type="text"
                 value={teacher}
                 onChange={(e) => setTeacher(e.target.value)}
-                className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs"
+                className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs"
                 placeholder="Es. Prof. Rossi"
               />
             </div>
           )}
 
           {/* Descrizione */}
-          <div>
+          <div className="w-full min-w-0">
             <label className="block text-xs font-bold text-slate-700 mb-1.5">Descrizione o Argomenti</label>
             <textarea
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs"
+              className="block w-full min-w-0 max-w-full box-border px-3 sm:px-3.5 py-2.5 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs"
               placeholder="Dettagli aggiuntivi, capitoli del libro..."
             />
           </div>

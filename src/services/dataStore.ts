@@ -2,7 +2,8 @@ import { format, addDays, subDays } from 'date-fns';
 import { 
   UserProfile, CalendarEvent, Interrogation, Notice, 
   MaterialItem, Survey, RepresentationItem, VolunteerSlot, UserRole,
-  ClassroomControl, TimetableSlot, Classroom, ClassMember, UserMembership, SubjectItem 
+  ClassroomControl, TimetableSlot, Classroom, ClassMember, UserMembership, SubjectItem,
+  StudentPersonalDetails, StudentFamilyContact, StudentSensitiveInfo
 } from '../types';
 
 const STORAGE_KEY = 'classhub_db_state_v5';
@@ -145,6 +146,9 @@ export interface ClassHubDataState {
   classroomControl: ClassroomControl;
   timetable: TimetableSlot[];
   subjects?: Record<string, SubjectItem>;
+  studentProfiles?: Record<string, StudentPersonalDetails>;
+  studentFamilyContacts?: Record<string, StudentFamilyContact[]>;
+  studentSensitiveInfo?: Record<string, StudentSensitiveInfo>;
 }
 
 const DEFAULT_CLASSES: Record<string, Classroom> = {
@@ -618,6 +622,110 @@ const getInitialState = (): ClassHubDataState => {
     subjectsMap[s.id] = s;
   });
 
+  const studentProfiles: Record<string, StudentPersonalDetails> = {
+    'marco-student-uid': {
+      userId: 'marco-student-uid',
+      birthDate: '2008-05-14',
+      birthPlace: 'Milano (MI)',
+      phone: '+39 340 555 0142',
+      residenceCity: 'Milano',
+      appleCalendarEnabled: true,
+      updatedAt: new Date().toISOString()
+    },
+    'giulia-student-uid': {
+      userId: 'giulia-student-uid',
+      birthDate: '2008-09-23',
+      birthPlace: 'Monza (MB)',
+      phone: '+39 347 555 0198',
+      appleCalendarEnabled: false,
+      updatedAt: new Date().toISOString()
+    },
+    'alessandro-student-uid': {
+      userId: 'alessandro-student-uid',
+      birthDate: '2008-02-11',
+      birthPlace: 'Bergamo (BG)',
+      phone: '',
+      appleCalendarEnabled: false,
+      updatedAt: new Date().toISOString()
+    },
+    'sofia-controller-uid': {
+      userId: 'sofia-controller-uid',
+      birthDate: '2008-03-19',
+      birthPlace: 'Milano (MI)',
+      phone: '+39 338 555 0104',
+      appleCalendarEnabled: true,
+      updatedAt: new Date().toISOString()
+    }
+  };
+
+  const studentFamilyContacts: Record<string, StudentFamilyContact[]> = {
+    'marco-student-uid': [
+      {
+        id: 'fam-marco-1',
+        studentId: 'marco-student-uid',
+        firstName: 'Paolo',
+        lastName: 'Rossi',
+        relationType: 'GENITORE',
+        phone: '+39 335 555 0110',
+        email: 'paolo.rossi@famiglia.it',
+        isPrimary: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      {
+        id: 'fam-marco-2',
+        studentId: 'marco-student-uid',
+        firstName: 'Laura',
+        lastName: 'Verdi',
+        relationType: 'GENITORE',
+        phone: '+39 339 555 0112',
+        email: 'laura.verdi@famiglia.it',
+        isPrimary: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }
+    ],
+    'giulia-student-uid': [
+      {
+        id: 'fam-giulia-1',
+        studentId: 'giulia-student-uid',
+        firstName: 'Marta',
+        lastName: 'Romano',
+        relationType: 'TUTORE',
+        relationLabel: 'Tutore legale',
+        phone: '+39 348 555 0165',
+        email: 'marta.romano@tutore.it',
+        isPrimary: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }
+    ],
+    'sofia-controller-uid': [
+      {
+        id: 'fam-sofia-1',
+        studentId: 'sofia-controller-uid',
+        firstName: 'Andrea',
+        lastName: 'Bianchi',
+        relationType: 'GENITORE',
+        phone: '+39 333 555 0180',
+        email: 'andrea.bianchi@famiglia.it',
+        isPrimary: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }
+    ]
+  };
+
+  const studentSensitiveInfo: Record<string, StudentSensitiveInfo> = {
+    'marco-student-uid': {
+      userId: 'marco-student-uid',
+      allergies: 'Allergia stagionale ai pollini (graminacee).',
+      medicalNotes: '',
+      importantNotes: 'Autorizzato uscita autonoma al termine delle attività.',
+      updatedAt: new Date().toISOString()
+    }
+  };
+
   return {
     users: usersMap,
     classes: DEFAULT_CLASSES,
@@ -630,7 +738,10 @@ const getInitialState = (): ClassHubDataState => {
     representation,
     classroomControl,
     timetable: DEFAULT_TIMETABLE,
-    subjects: subjectsMap
+    subjects: subjectsMap,
+    studentProfiles,
+    studentFamilyContacts,
+    studentSensitiveInfo
   };
 };
 
@@ -661,7 +772,10 @@ class LocalDataStore {
               surveys: Object.keys(parsed.surveys || {}).length > 0 ? parsed.surveys : initial.surveys,
               representation: Object.keys(parsed.representation || {}).length > 0 ? parsed.representation : initial.representation,
               timetable: (parsed.timetable && parsed.timetable.length > 0) ? parsed.timetable : initial.timetable,
-              users: Object.keys(parsed.users || {}).length > 0 ? parsed.users : initial.users
+              users: Object.keys(parsed.users || {}).length > 0 ? parsed.users : initial.users,
+              studentProfiles: parsed.studentProfiles || initial.studentProfiles,
+              studentFamilyContacts: parsed.studentFamilyContacts || initial.studentFamilyContacts,
+              studentSensitiveInfo: parsed.studentSensitiveInfo || initial.studentSensitiveInfo
             };
           }
         }
@@ -1214,6 +1328,95 @@ class LocalDataStore {
   public deleteTimetableSlot(id: string): void {
     this.state.timetable = this.state.timetable.filter(s => s.id !== id);
     this.notify();
+  }
+
+  // --- Student Profiles (Privacy-isolated) ---
+  public getStudentPersonalDetails(userId: string): StudentPersonalDetails {
+    return (
+      this.state.studentProfiles?.[userId] || {
+        userId,
+        appleCalendarEnabled: false
+      }
+    );
+  }
+
+  public upsertStudentPersonalDetails(
+    userId: string,
+    updates: Partial<StudentPersonalDetails>,
+    updatedBy?: string
+  ): StudentPersonalDetails {
+    if (!this.state.studentProfiles) this.state.studentProfiles = {};
+    const current = this.getStudentPersonalDetails(userId);
+    const next: StudentPersonalDetails = {
+      ...current,
+      ...updates,
+      userId,
+      updatedBy: updatedBy || current.updatedBy,
+      updatedAt: new Date().toISOString()
+    };
+    this.state.studentProfiles[userId] = next;
+    this.notify();
+    return next;
+  }
+
+  public getStudentFamilyContacts(studentId: string): StudentFamilyContact[] {
+    return (this.state.studentFamilyContacts?.[studentId] || []).slice();
+  }
+
+  public upsertStudentFamilyContact(
+    studentId: string,
+    contact: Omit<StudentFamilyContact, 'id' | 'studentId'> & { id?: string }
+  ): StudentFamilyContact {
+    if (!this.state.studentFamilyContacts) this.state.studentFamilyContacts = {};
+    const list = this.state.studentFamilyContacts[studentId] || [];
+    const now = new Date().toISOString();
+    const id = contact.id || `fam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const nextContact: StudentFamilyContact = {
+      ...contact,
+      id,
+      studentId,
+      updatedAt: now,
+      createdAt: contact.createdAt || now
+    };
+    let nextList = contact.id
+      ? list.map(c => (c.id === contact.id ? nextContact : c))
+      : [...list, nextContact];
+    if (nextContact.isPrimary) {
+      nextList = nextList.map(c => (c.id === nextContact.id ? c : { ...c, isPrimary: false }));
+    }
+    this.state.studentFamilyContacts[studentId] = nextList;
+    this.notify();
+    return nextContact;
+  }
+
+  public deleteStudentFamilyContact(studentId: string, contactId: string): void {
+    if (!this.state.studentFamilyContacts) return;
+    const list = this.state.studentFamilyContacts[studentId] || [];
+    this.state.studentFamilyContacts[studentId] = list.filter(c => c.id !== contactId);
+    this.notify();
+  }
+
+  public getStudentSensitiveInfo(userId: string): StudentSensitiveInfo | null {
+    return this.state.studentSensitiveInfo?.[userId] || null;
+  }
+
+  public upsertStudentSensitiveInfo(
+    userId: string,
+    info: Partial<StudentSensitiveInfo>,
+    updatedBy?: string
+  ): StudentSensitiveInfo {
+    if (!this.state.studentSensitiveInfo) this.state.studentSensitiveInfo = {};
+    const current = this.state.studentSensitiveInfo[userId] || { userId };
+    const next: StudentSensitiveInfo = {
+      ...current,
+      ...info,
+      userId,
+      updatedBy: updatedBy || current.updatedBy,
+      updatedAt: new Date().toISOString()
+    };
+    this.state.studentSensitiveInfo[userId] = next;
+    this.notify();
+    return next;
   }
 
   public resetToDefaults(): void {

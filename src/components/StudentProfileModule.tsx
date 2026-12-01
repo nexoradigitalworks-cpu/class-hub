@@ -1,0 +1,1033 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
+  Check,
+  ChevronDown,
+  Edit3,
+  Lock,
+  Mail,
+  Phone,
+  Plus,
+  ShieldCheck,
+  Star,
+  Trash2,
+  User,
+  Users,
+  X
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import {
+  FamilyRelationType,
+  StudentFamilyContact,
+  StudentProfileBundle,
+  UserRole
+} from '../types';
+import { studentProfileAdapter } from '../services/adapters';
+import {
+  calculateProfileCompletion,
+  formatRelationDisplay,
+  getFirstIncompleteModuleStep,
+  ProfileModuleStep
+} from '../utils/profileCompletion';
+import { emitProfileCompletedEvent } from '../utils/adminProfileNotifications';
+import { PREDEFINED_AVATARS, ROLE_LABELS } from '../utils/theme';
+import { AvatarIcon } from './AvatarIcon';
+import {
+  Button,
+  InlineAlert,
+  InputField,
+  SectionLabel,
+  SurfaceCard,
+  TextareaField
+} from './ui/DesignSystem';
+import {
+  buildProfileMilestones,
+  InteractiveCompletionBar
+} from './ui/InteractiveCompletionBar';
+
+interface StudentProfileModuleProps {
+  bundle: StudentProfileBundle;
+  viewerUserId: string;
+  viewerRole: UserRole;
+  initialStep?: ProfileModuleStep;
+  mandatory?: boolean;
+  onRefreshProfile: () => Promise<void> | void;
+  onIdentitySaved?: (firstName: string, lastName: string, avatarId?: string) => Promise<void> | void;
+  onClose: () => void;
+  onCompleted: () => void;
+  onNotify: (message: string) => void;
+}
+
+const STEPS: Array<{ id: ProfileModuleStep; shortTitle: string; title: string; subtitle: string }> = [
+  {
+    id: 1,
+    shortTitle: 'Identità',
+    title: 'Identità dello studente',
+    subtitle: 'Verifica nome, cognome e avatar associati al tuo account di classe.'
+  },
+  {
+    id: 2,
+    shortTitle: 'Anagrafica',
+    title: 'Dati anagrafici',
+    subtitle: 'Data e luogo di nascita per completare la tua scheda personale.'
+  },
+  {
+    id: 3,
+    shortTitle: 'Contatti',
+    title: 'Contatti dello studente',
+    subtitle: 'I tuoi recapiti diretti, con l\'email già collegata al tuo account.'
+  },
+  {
+    id: 4,
+    shortTitle: 'Famiglia',
+    title: 'Referenti familiari',
+    subtitle: 'Inserisci uno o più genitori, tutori o referenti autorizzati.'
+  },
+  {
+    id: 5,
+    shortTitle: 'Riservate',
+    title: 'Informazioni importanti',
+    subtitle: 'Sezione facoltativa e protetta per eventuali allergie o note essenziali.'
+  }
+];
+
+function isValidPhoneInput(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (!/^[+\d\s().-]+$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 6 && digits.length <= 16;
+}
+
+function isValidEmailInput(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
+  bundle,
+  viewerUserId,
+  viewerRole,
+  initialStep = 1,
+  mandatory = false,
+  onRefreshProfile,
+  onIdentitySaved,
+  onClose,
+  onCompleted,
+  onNotify
+}) => {
+  const [step, setStep] = useState<ProfileModuleStep>(initialStep);
+  const [saving, setSaving] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
+
+  // Step 1 — Identity (pre-populated from account)
+  const [firstName, setFirstName] = useState(bundle.firstName);
+  const [lastName, setLastName] = useState(bundle.lastName);
+  const [avatarId, setAvatarId] = useState(bundle.avatarId);
+
+  // Step 2 — Dati Anagrafici
+  const [birthDate, setBirthDate] = useState(bundle.details.birthDate || '');
+  const [birthPlace, setBirthPlace] = useState(bundle.details.birthPlace || '');
+  const [residenceCity, setResidenceCity] = useState(bundle.details.residenceCity || '');
+
+  // Step 3 — Contatti Studente
+  const [phone, setPhone] = useState(bundle.details.phone || '');
+
+  // Step 4 — Referenti Familiari
+  const [showFamilyForm, setShowFamilyForm] = useState(bundle.familyContacts.length === 0);
+  const [editingFamilyId, setEditingFamilyId] = useState<string | null>(null);
+  const [famFirstName, setFamFirstName] = useState('');
+  const [famLastName, setFamLastName] = useState(bundle.lastName || '');
+  const [famRelationType, setFamRelationType] = useState<FamilyRelationType>('GENITORE');
+  const [famRelationLabel, setFamRelationLabel] = useState('');
+  const [famPhone, setFamPhone] = useState('');
+  const [famEmail, setFamEmail] = useState('');
+  const [famPrimary, setFamPrimary] = useState(bundle.familyContacts.length === 0);
+
+  // Step 5 — Informazioni Importanti (strictly explicit, never auto-inferred)
+  const [allergies, setAllergies] = useState(bundle.sensitiveInfo?.allergies || '');
+  const [medicalNotes, setMedicalNotes] = useState(bundle.sensitiveInfo?.medicalNotes || '');
+  const [importantNotes, setImportantNotes] = useState(bundle.sensitiveInfo?.importantNotes || '');
+  const [confirmSensitiveConsent, setConfirmSensitiveConsent] = useState(false);
+
+  // Sync external bundle updates only when switching user
+  useEffect(() => {
+    setFirstName(bundle.firstName);
+    setLastName(bundle.lastName);
+    setAvatarId(bundle.avatarId);
+    setBirthDate(bundle.details.birthDate || '');
+    setBirthPlace(bundle.details.birthPlace || '');
+    setResidenceCity(bundle.details.residenceCity || '');
+    setPhone(bundle.details.phone || '');
+    setAllergies(bundle.sensitiveInfo?.allergies || '');
+    setMedicalNotes(bundle.sensitiveInfo?.medicalNotes || '');
+    setImportantNotes(bundle.sensitiveInfo?.importantNotes || '');
+  }, [bundle.userId]);
+
+  const liveCompletion = useMemo(() => {
+    return calculateProfileCompletion({
+      firstName,
+      lastName,
+      email: bundle.email,
+      details: {
+        birthDate,
+        birthPlace,
+        phone,
+        residenceCity
+      },
+      familyContacts: bundle.familyContacts
+    });
+  }, [firstName, lastName, bundle.email, birthDate, birthPlace, phone, residenceCity, bundle.familyContacts]);
+
+  const activeStepMeta = STEPS.find((s) => s.id === step) || STEPS[0];
+  const roleMeta = ROLE_LABELS[bundle.role] || ROLE_LABELS.STUDENT;
+
+  const hasSensitiveDraft = Boolean(
+    allergies.trim() || medicalNotes.trim() || importantNotes.trim()
+  );
+
+  const sensitiveChanged =
+    allergies.trim() !== (bundle.sensitiveInfo?.allergies || '').trim() ||
+    medicalNotes.trim() !== (bundle.sensitiveInfo?.medicalNotes || '').trim() ||
+    importantNotes.trim() !== (bundle.sensitiveInfo?.importantNotes || '').trim();
+
+  const resetFamilyForm = (openForm = false) => {
+    setEditingFamilyId(null);
+    setFamFirstName('');
+    setFamLastName(lastName || bundle.lastName || '');
+    setFamRelationType('GENITORE');
+    setFamRelationLabel('');
+    setFamPhone('');
+    setFamEmail('');
+    setFamPrimary(bundle.familyContacts.length === 0);
+    setShowFamilyForm(openForm);
+  };
+
+  const startEditFamily = (c: StudentFamilyContact) => {
+    setStepError(null);
+    setEditingFamilyId(c.id);
+    setFamFirstName(c.firstName);
+    setFamLastName(c.lastName);
+    setFamRelationType(c.relationType);
+    setFamRelationLabel(c.relationLabel || '');
+    setFamPhone(c.phone);
+    setFamEmail(c.email);
+    setFamPrimary(Boolean(c.isPrimary));
+    setShowFamilyForm(true);
+  };
+
+  const persistCurrentStep = async (targetStep: ProfileModuleStep): Promise<boolean> => {
+    setStepError(null);
+
+    if (targetStep === 1) {
+      if (!firstName.trim()) {
+        setStepError('Inserisci il tuo nome per continuare.');
+        return false;
+      }
+      if (mandatory && !lastName.trim()) {
+        setStepError('Inserisci anche il tuo cognome per continuare.');
+        return false;
+      }
+      await studentProfileAdapter.saveStudentIdentity(
+        bundle.userId,
+        viewerUserId,
+        viewerRole,
+        { firstName: firstName.trim(), lastName: lastName.trim(), avatarId }
+      );
+      if (onIdentitySaved) {
+        await onIdentitySaved(firstName.trim(), lastName.trim(), avatarId);
+      }
+      await onRefreshProfile();
+      return true;
+    }
+
+    if (targetStep === 2) {
+      if (mandatory && !birthDate) {
+        setStepError('Inserisci la tua data di nascita per continuare.');
+        return false;
+      }
+      if (birthDate) {
+        const todayStr = new Date().toISOString().split('T')[0];
+        if (birthDate > todayStr) {
+          setStepError('La data di nascita non può essere successiva a oggi.');
+          return false;
+        }
+      }
+      if (mandatory && !birthPlace.trim()) {
+        setStepError('Inserisci il tuo luogo di nascita per continuare.');
+        return false;
+      }
+      await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
+        ...bundle.details,
+        birthDate: birthDate || undefined,
+        birthPlace: birthPlace.trim() || undefined,
+        residenceCity: residenceCity.trim() || undefined,
+        phone: phone.trim() || bundle.details.phone
+      });
+      await onRefreshProfile();
+      return true;
+    }
+
+    if (targetStep === 3) {
+      if (mandatory && (!phone.trim() || phone.trim().replace(/\D/g, '').length < 6)) {
+        setStepError('Inserisci un numero di telefono valido per continuare.');
+        return false;
+      }
+      if (phone.trim() && !isValidPhoneInput(phone)) {
+        setStepError('Inserisci un numero di telefono valido (es. +39 340 123 4567).');
+        return false;
+      }
+      await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
+        ...bundle.details,
+        birthDate: birthDate || bundle.details.birthDate,
+        birthPlace: birthPlace.trim() || bundle.details.birthPlace,
+        residenceCity: residenceCity.trim() || bundle.details.residenceCity,
+        phone: phone.trim() || undefined
+      });
+      await onRefreshProfile();
+      return true;
+    }
+
+    if (targetStep === 4) {
+      const hasTypedFamily =
+        showFamilyForm &&
+        (famFirstName.trim() || famPhone.trim() || famEmail.trim());
+      let savedContactNow: StudentFamilyContact | null = null;
+      if (hasTypedFamily) {
+        savedContactNow = await saveInlineFamilyContact();
+        if (!savedContactNow) return false;
+      }
+      const validExisting = bundle.familyContacts.some(
+        (c) =>
+          c.firstName.trim().length > 0 &&
+          (c.phone.trim().length >= 5 || c.email.trim().length >= 5)
+      );
+      if (mandatory && !validExisting && !savedContactNow) {
+        setStepError('Aggiungi almeno un referente familiare con telefono o email per continuare.');
+        return false;
+      }
+      return true;
+    }
+
+    if (targetStep === 5) {
+      if ((hasSensitiveDraft || sensitiveChanged) && hasSensitiveDraft && !confirmSensitiveConsent) {
+        setStepError(
+          'Conferma di voler salvare le informazioni riservate selezionando la casella dedicata qui sotto.'
+        );
+        return false;
+      }
+
+      if (hasSensitiveDraft || sensitiveChanged) {
+        await studentProfileAdapter.saveSensitiveInfo(bundle.userId, viewerUserId, viewerRole, {
+          allergies: allergies.trim() || undefined,
+          medicalNotes: medicalNotes.trim() || undefined,
+          importantNotes: importantNotes.trim() || undefined
+        });
+      }
+
+      const finalCheck = calculateProfileCompletion({
+        firstName,
+        lastName,
+        email: bundle.email,
+        details: {
+          birthDate: birthDate || bundle.details.birthDate,
+          birthPlace: birthPlace.trim() || bundle.details.birthPlace,
+          phone: phone.trim() || bundle.details.phone,
+          residenceCity: residenceCity.trim() || bundle.details.residenceCity
+        },
+        familyContacts: bundle.familyContacts
+      });
+
+      if (mandatory && finalCheck.percentage < 100) {
+        const missingStep = getFirstIncompleteModuleStep({
+          firstName,
+          lastName,
+          email: bundle.email,
+          details: {
+            birthDate: birthDate || bundle.details.birthDate,
+            birthPlace: birthPlace.trim() || bundle.details.birthPlace,
+            phone: phone.trim() || bundle.details.phone
+          },
+          familyContacts: bundle.familyContacts
+        });
+        setStep(missingStep);
+        setStepError(
+          `Completa tutti i campi obbligatori prima di confermare (${finalCheck.missingItems.map((i) => i.label).join(', ')}).`
+        );
+        return false;
+      }
+
+      // Persist all details + final completion timestamp so Admin immediately receives the completed profile
+      await studentProfileAdapter.markProfileCompleted(bundle.userId, viewerUserId, viewerRole, {
+        ...bundle.details,
+        birthDate: birthDate || bundle.details.birthDate,
+        birthPlace: birthPlace.trim() || bundle.details.birthPlace,
+        residenceCity: residenceCity.trim() || bundle.details.residenceCity,
+        phone: phone.trim() || bundle.details.phone
+      });
+      await onRefreshProfile();
+      emitProfileCompletedEvent(bundle.userId);
+      return true;
+    }
+
+    return true;
+  };
+
+  const saveInlineFamilyContact = async (): Promise<StudentFamilyContact | null> => {
+    setStepError(null);
+    if (!famFirstName.trim()) {
+      setStepError('Inserisci il nome del referente familiare.');
+      return null;
+    }
+    if (!famPhone.trim() && !famEmail.trim()) {
+      setStepError('Inserisci almeno un numero di telefono o un\'email per il referente.');
+      return null;
+    }
+    if (famPhone.trim() && !isValidPhoneInput(famPhone)) {
+      setStepError('Il numero di telefono del referente non sembra valido.');
+      return null;
+    }
+    if (famEmail.trim() && !isValidEmailInput(famEmail)) {
+      setStepError('L\'indirizzo email del referente non sembra valido.');
+      return null;
+    }
+
+    const saved = await studentProfileAdapter.upsertFamilyContact(bundle.userId, viewerUserId, viewerRole, {
+      ...(editingFamilyId ? { id: editingFamilyId } : {}),
+      firstName: famFirstName.trim(),
+      lastName: famLastName.trim(),
+      relationType: famRelationType,
+      relationLabel: famRelationType === 'ALTRO' ? famRelationLabel.trim() : undefined,
+      phone: famPhone.trim(),
+      email: famEmail.trim(),
+      isPrimary: famPrimary
+    });
+    await onRefreshProfile();
+    resetFamilyForm(false);
+    onNotify(editingFamilyId ? 'Referente aggiornato' : 'Referente aggiunto');
+    return saved;
+  };
+
+  const handleSaveFamilyClick = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setSaving(true);
+      await saveInlineFamilyContact();
+    } catch (err: any) {
+      setStepError(err?.message || 'Impossibile salvare il referente familiare.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteFamily = async (contactId: string) => {
+    if (!confirm('Rimuovere questo referente familiare?')) return;
+    try {
+      setSaving(true);
+      await studentProfileAdapter.deleteFamilyContact(
+        bundle.userId,
+        viewerUserId,
+        viewerRole,
+        contactId
+      );
+      await onRefreshProfile();
+      onNotify('Referente rimosso');
+    } catch (err: any) {
+      setStepError(err?.message || 'Errore durante la rimozione del referente.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStepSelect = async (nextStep: ProfileModuleStep) => {
+    if (nextStep === step || saving) return;
+    try {
+      setSaving(true);
+      const ok = await persistCurrentStep(step);
+      if (ok) {
+        setStep(nextStep);
+      }
+    } catch (err: any) {
+      setStepError(err?.message || 'Errore durante il salvataggio.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleNext = async () => {
+    try {
+      setSaving(true);
+      const ok = await persistCurrentStep(step);
+      if (!ok) return;
+
+      if (step < 5) {
+        setStep((step + 1) as ProfileModuleStep);
+      } else {
+        onCompleted();
+      }
+    } catch (err: any) {
+      setStepError(err?.message || 'Impossibile salvare i dati.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveAndExit = async () => {
+    try {
+      setSaving(true);
+      const ok = await persistCurrentStep(step);
+      if (!ok) return;
+      onNotify('Bozza del profilo salvata');
+      onClose();
+    } catch (err: any) {
+      setStepError(err?.message || 'Impossibile salvare la bozza.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const isStepSatisfied = (id: ProfileModuleStep): boolean => {
+    if (id === 1) return Boolean(firstName.trim() && lastName.trim());
+    if (id === 2) return Boolean(birthDate && birthPlace.trim());
+    if (id === 3) return Boolean(bundle.email && phone.trim().length >= 5);
+    if (id === 4) {
+      return bundle.familyContacts.some(
+        (c) => c.firstName.trim().length > 0 && (c.phone.trim().length >= 5 || c.email.trim().length >= 5)
+      );
+    }
+    return false;
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Top Bar of Module */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {!mandatory ? (
+          <button
+            type="button"
+            onClick={handleSaveAndExit}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 min-h-[40px] self-start cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Salva ed esci al Profilo</span>
+          </button>
+        ) : (
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 px-3 py-1.5 rounded-xl self-start">
+            <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Richiesta obbligatoria prima dell'accesso</span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-3 text-xs text-slate-500 tabular-nums">
+          <span>Passaggio {step} di 5</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-semibold text-slate-900">
+            Profilo {liveCompletion.percentage}% completo
+          </span>
+        </div>
+      </div>
+
+      {/* Interactive Progress & Stepper Card */}
+      <SurfaceCard padding="md">
+        <InteractiveCompletionBar
+          variant="wizard"
+          completion={liveCompletion}
+          activeStep={step}
+          disabled={saving}
+          onSelectStep={handleStepSelect}
+          milestones={buildProfileMilestones({
+            firstName,
+            lastName,
+            email: bundle.email,
+            birthDate,
+            birthPlace,
+            phone,
+            hasFamilyContact: bundle.familyContacts.some(
+              (c) =>
+                c.firstName.trim().length > 0 &&
+                (c.phone.trim().length >= 5 || c.email.trim().length >= 5)
+            ),
+            hasSensitiveInfo: Boolean(
+              allergies.trim() ||
+                medicalNotes.trim() ||
+                importantNotes.trim() ||
+                bundle.completion.hasSensitiveInfo
+            )
+          })}
+        />
+      </SurfaceCard>
+
+      {/* Active Step Content Card */}
+      <SurfaceCard padding="lg" className="space-y-6">
+        <div className="space-y-1">
+          <SectionLabel>Step {step} di 5 · {activeStepMeta.shortTitle}</SectionLabel>
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+            {activeStepMeta.title}
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-500">
+            {activeStepMeta.subtitle}
+          </p>
+        </div>
+
+        {stepError && (
+          <InlineAlert tone="danger">
+            {stepError}
+          </InlineAlert>
+        )}
+
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={`step-${step}`}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.14 }}
+            className="space-y-5"
+          >
+            {/* STEP 1 — IDENTITÀ */}
+            {step === 1 && (
+              <div className="space-y-5">
+                <div className="rounded-xl bg-[#F7F8FA] border border-slate-200/80 p-4 flex items-center gap-3.5">
+                  <AvatarIcon avatarId={avatarId} size="md" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 truncate">
+                      {firstName || 'Nome'} {lastName}
+                    </p>
+                    <p className="text-xs text-slate-500 truncate">
+                      {bundle.className || 'Classe attiva'} · {roleMeta.title}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>*]:min-w-0">
+                  <InputField
+                    label="Nome *"
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    placeholder="Es. Paolo"
+                    autoComplete="given-name"
+                    required
+                  />
+                  <InputField
+                    label={mandatory ? 'Cognome *' : 'Cognome'}
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    placeholder="Es. Cusimano"
+                    autoComplete="family-name"
+                    required={mandatory}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <span className="block text-xs font-semibold text-slate-700">
+                    Colore Avatar
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {PREDEFINED_AVATARS.map((av) => (
+                      <button
+                        key={av.id}
+                        type="button"
+                        onClick={() => setAvatarId(av.id)}
+                        className={`p-1 rounded-xl border transition cursor-pointer ${
+                          avatarId === av.id
+                            ? 'border-blue-600 ring-2 ring-blue-500/20 bg-blue-50/40'
+                            : 'border-slate-200 hover:border-slate-300'
+                        }`}
+                        title={av.name}
+                      >
+                        <AvatarIcon avatarId={av.id} size="sm" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 2 — DATI ANAGRAFICI */}
+            {step === 2 && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>*]:min-w-0">
+                  <InputField
+                    label={mandatory ? 'Data di nascita *' : 'Data di nascita'}
+                    type="date"
+                    value={birthDate}
+                    onChange={(e) => setBirthDate(e.target.value)}
+                    autoComplete="bday"
+                    required={mandatory}
+                  />
+                  <InputField
+                    label={mandatory ? 'Luogo di nascita *' : 'Luogo di nascita'}
+                    type="text"
+                    placeholder="Es. Pozzallo (RG)"
+                    value={birthPlace}
+                    onChange={(e) => setBirthPlace(e.target.value)}
+                    required={mandatory}
+                  />
+                </div>
+                <InputField
+                  label="Città di residenza (opzionale)"
+                  type="text"
+                  placeholder="Es. Milano"
+                  value={residenceCity}
+                  onChange={(e) => setResidenceCity(e.target.value)}
+                  autoComplete="address-level2"
+                />
+              </div>
+            )}
+
+            {/* STEP 3 — CONTATTI DELLO STUDENTE */}
+            {step === 3 && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>*]:min-w-0">
+                  <InputField
+                    label="Email dell'account"
+                    type="email"
+                    inputMode="email"
+                    value={bundle.email}
+                    disabled
+                    hint="Precompilata dalle tue credenziali di accesso."
+                    className="bg-slate-50 text-slate-500"
+                  />
+                  <InputField
+                    label={mandatory ? 'Numero di telefono *' : 'Numero di telefono'}
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    placeholder="+39 340 000 0000"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    required={mandatory}
+                    hint="Visibile solo a te e all'Admin della tua classe."
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* STEP 4 — REFERENTI FAMILIARI */}
+            {step === 4 && (
+              <div className="space-y-4">
+                {bundle.familyContacts.length > 0 && (
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 px-4">
+                    {bundle.familyContacts.map((contact) => (
+                      <div
+                        key={contact.id}
+                        className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-semibold text-slate-900">
+                              {contact.firstName} {contact.lastName}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              · {formatRelationDisplay(contact.relationType, contact.relationLabel)}
+                            </span>
+                            {contact.isPrimary && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700">
+                                · <Star className="w-3 h-3 fill-blue-600 text-blue-600" /> Principale
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 tabular-nums">
+                            {contact.phone && (
+                              <span className="inline-flex items-center gap-1.5">
+                                <Phone className="w-3.5 h-3.5 text-slate-400" />
+                                {contact.phone}
+                              </span>
+                            )}
+                            {contact.email && (
+                              <span className="inline-flex items-center gap-1.5 truncate">
+                                <Mail className="w-3.5 h-3.5 text-slate-400" />
+                                {contact.email}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            type="button"
+                            onClick={() => startEditFamily(contact)}
+                            icon={<Edit3 className="w-3.5 h-3.5" />}
+                          >
+                            Modifica
+                          </Button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFamily(contact.id)}
+                            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                            aria-label="Rimuovi referente"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {!showFamilyForm ? (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    type="button"
+                    icon={<Plus className="w-4 h-4" />}
+                    onClick={() => resetFamilyForm(true)}
+                  >
+                    Aggiungi referente
+                  </Button>
+                ) : (
+                  <div className="rounded-xl border border-slate-200/90 bg-[#F7F8FA] p-4 sm:p-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <SectionLabel>
+                        {editingFamilyId ? 'Modifica referente' : 'Nuovo referente familiare'}
+                      </SectionLabel>
+                      {bundle.familyContacts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => resetFamilyForm(false)}
+                          className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                          aria-label="Chiudi modulo referente"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 [&>*]:min-w-0">
+                      <InputField
+                        label="Nome *"
+                        placeholder="Es. Mario"
+                        value={famFirstName}
+                        onChange={(e) => setFamFirstName(e.target.value)}
+                      />
+                      <InputField
+                        label="Cognome"
+                        placeholder="Es. Cusimano"
+                        value={famLastName}
+                        onChange={(e) => setFamLastName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 [&>*]:min-w-0">
+                      <div className="space-y-1.5 w-full min-w-0">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Relazione
+                        </label>
+                        <div className="relative w-full min-w-0">
+                          <select
+                            value={famRelationType}
+                            onChange={(e) => setFamRelationType(e.target.value as FamilyRelationType)}
+                            className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] pl-3 sm:pl-3.5 pr-9 sm:pr-10 py-2 rounded-xl border border-slate-200/90 bg-white text-base sm:text-sm text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 cursor-pointer"
+                          >
+                            <option value="GENITORE">Genitore</option>
+                            <option value="TUTORE">Tutore</option>
+                            <option value="ALTRO">Altro referente autorizzato</option>
+                          </select>
+                          <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                        </div>
+                      </div>
+
+                      {famRelationType === 'ALTRO' && (
+                        <InputField
+                          label="Specifica relazione"
+                          placeholder="Es. Nonno, Zio, Sorella maggiorenne"
+                          value={famRelationLabel}
+                          onChange={(e) => setFamRelationLabel(e.target.value)}
+                        />
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 [&>*]:min-w-0">
+                      <InputField
+                        label="Telefono"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        placeholder="+39 335 000 0000"
+                        value={famPhone}
+                        onChange={(e) => setFamPhone(e.target.value)}
+                      />
+                      <InputField
+                        label="Email"
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        placeholder="referente@esempio.it"
+                        value={famEmail}
+                        onChange={(e) => setFamEmail(e.target.value)}
+                      />
+                    </div>
+
+                    <label className="inline-flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer select-none min-h-[36px]">
+                      <input
+                        type="checkbox"
+                        checked={famPrimary}
+                        onChange={(e) => setFamPrimary(e.target.checked)}
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>Contatto familiare principale</span>
+                    </label>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      {bundle.familyContacts.length > 0 && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          type="button"
+                          onClick={() => resetFamilyForm(false)}
+                        >
+                          Annulla
+                        </Button>
+                      )}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        type="button"
+                        loading={saving}
+                        onClick={handleSaveFamilyClick}
+                        icon={<Check className="w-3.5 h-3.5" />}
+                      >
+                        {editingFamilyId ? 'Aggiorna referente' : 'Salva referente'}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* STEP 5 — INFORMAZIONI IMPORTANTI (RISERVATE) */}
+            {step === 5 && (
+              <div className="space-y-4">
+                <InlineAlert
+                  tone="info"
+                  title="Informazioni riservate"
+                  action={<Lock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />}
+                >
+                  Le informazioni inserite in questa sezione sono facoltative e saranno visibili esclusivamente a te e agli Admin autorizzati della tua classe. Non compaiono mai ad altri studenti, Controller, calendario, notifiche o file .ics.
+                </InlineAlert>
+
+                <TextareaField
+                  label="Allergie (opzionale)"
+                  rows={2}
+                  placeholder="Es. Allergia alle arachidi, intolleranza al lattosio (lascia vuoto se nessuna)"
+                  value={allergies}
+                  onChange={(e) => {
+                    setAllergies(e.target.value);
+                    setConfirmSensitiveConsent(false);
+                  }}
+                />
+
+                <TextareaField
+                  label="Note mediche o esigenze rilevanti (opzionale)"
+                  rows={2}
+                  placeholder="Informazioni utili per uscite didattiche o emergenze"
+                  value={medicalNotes}
+                  onChange={(e) => {
+                    setMedicalNotes(e.target.value);
+                    setConfirmSensitiveConsent(false);
+                  }}
+                />
+
+                <TextareaField
+                  label="Note importanti (opzionale)"
+                  rows={2}
+                  placeholder="Eventuali comunicazioni importanti che scegli di condividere"
+                  value={importantNotes}
+                  onChange={(e) => {
+                    setImportantNotes(e.target.value);
+                    setConfirmSensitiveConsent(false);
+                  }}
+                />
+
+                {hasSensitiveDraft && (
+                  <label className="rounded-xl border border-amber-200/80 bg-amber-50/60 px-3.5 py-3 flex items-start gap-2.5 text-xs text-amber-950 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={confirmSensitiveConsent}
+                      onChange={(e) => setConfirmSensitiveConsent(e.target.checked)}
+                      className="w-4 h-4 rounded border-amber-400 text-blue-600 focus:ring-blue-500 mt-0.5 shrink-0"
+                    />
+                    <span className="leading-relaxed">
+                      Confermo di voler salvare esplicitamente queste informazioni riservate nell'area protetta, accessibile solo a me e all'Admin della mia classe.
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
+
+        {/* Bottom Navigation Controls */}
+        <div className="pt-4 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
+          <div>
+            {step > 1 ? (
+              <Button
+                variant="secondary"
+                size="md"
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setStepError(null);
+                  setStep((step - 1) as ProfileModuleStep);
+                }}
+                icon={<ArrowLeft className="w-4 h-4" />}
+                className="w-full sm:w-auto"
+              >
+                Indietro
+              </Button>
+            ) : !mandatory ? (
+              <Button
+                variant="ghost"
+                size="md"
+                type="button"
+                disabled={saving}
+                onClick={onClose}
+                className="w-full sm:w-auto"
+              >
+                Annulla
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            {step < 5 && !mandatory && (
+              <Button
+                variant="ghost"
+                size="md"
+                type="button"
+                disabled={saving}
+                onClick={handleSaveAndExit}
+              >
+                Salva e continua dopo
+              </Button>
+            )}
+
+            <Button
+              variant="primary"
+              size="md"
+              type="button"
+              loading={saving}
+              onClick={handleNext}
+              icon={step === 5 ? <ShieldCheck className="w-4 h-4" /> : undefined}
+            >
+              {step === 5 ? (
+                <span>{mandatory ? 'Salva, invia e accedi' : 'Salva e completa il profilo'}</span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5">
+                  <span>Salva e continua</span>
+                  <ArrowRight className="w-4 h-4" />
+                </span>
+              )}
+            </Button>
+          </div>
+        </div>
+      </SurfaceCard>
+    </div>
+  );
+};

@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  GraduationCap, Eye, EyeOff, Loader2, AlertCircle, 
-  CheckCircle2, ArrowRight, ArrowLeft, Mail, Lock
+import {
+  Eye,
+  EyeOff,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  ArrowLeft,
+  Mail
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PREDEFINED_AVATARS } from '../utils/theme';
@@ -22,7 +27,6 @@ export const AuthPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [resetSuccessMessage, setResetSuccessMessage] = useState<string | null>(null);
 
-  // Form states
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
@@ -40,7 +44,6 @@ export const AuthPage: React.FC = () => {
     const message = err?.message || '';
     const lowerMessage = message.toLowerCase();
 
-    // Explicit check for unconfirmed email
     if (
       code === 'email_not_confirmed' ||
       lowerMessage.includes('email not confirmed') ||
@@ -50,7 +53,6 @@ export const AuthPage: React.FC = () => {
       return "Email non confermata. Controlla la tua casella di posta per verificare l'account prima di accedere.";
     }
 
-    // Supabase Auth error patterns
     if (
       code === 'invalid_credentials' ||
       lowerMessage.includes('invalid login credentials') ||
@@ -99,7 +101,7 @@ export const AuthPage: React.FC = () => {
       return 'Errore di connessione al server. Controlla la rete e riprova.';
     }
 
-    return message || 'Non è stato possibile completare l\'operazione. Riprova.';
+    return message || "Non è stato possibile completare l'operazione. Riprova.";
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -144,7 +146,9 @@ export const AuthPage: React.FC = () => {
       setLoading(true);
       const res = await registerWithEmail(email, password, firstName, lastName, selectedAvatarId);
       if (res?.needsEmailConfirmation) {
-        setResetSuccessMessage("Registrazione completata! Ti abbiamo inviato un'email di verifica all'indirizzo indicato. Clicca sul link ricevuto prima di effettuare l'accesso.");
+        setResetSuccessMessage(
+          "Registrazione completata! Ti abbiamo inviato un'email di verifica all'indirizzo indicato. Clicca sul link ricevuto prima di effettuare l'accesso."
+        );
         setMode('login');
         setPassword('');
         setConfirmPassword('');
@@ -168,7 +172,9 @@ export const AuthPage: React.FC = () => {
     try {
       setLoading(true);
       await resetPassword(email);
-      setResetSuccessMessage('Ti abbiamo inviato un\'email con le istruzioni per reimpostare la tua password.');
+      setResetSuccessMessage(
+        "Ti abbiamo inviato un'email con le istruzioni per reimpostare la tua password."
+      );
     } catch (err: any) {
       setError(parseAuthError(err));
     } finally {
@@ -177,55 +183,31 @@ export const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen w-screen flex flex-col items-center justify-center p-4 sm:p-6 bg-[#F8FAFC] text-slate-900 selection:bg-blue-100 selection:text-blue-900">
-      
-      {/* Background soft ambient accents */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden flex items-center justify-center">
-        <div className="w-[500px] h-[500px] bg-blue-100/50 rounded-full blur-3xl -top-40 -left-20 absolute" />
-        <div className="w-[450px] h-[450px] bg-indigo-50/70 rounded-full blur-3xl -bottom-20 -right-20 absolute" />
-      </div>
-
-      <div className="w-full max-w-md relative z-10">
-        
-        {/* Main Card Container */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-xl shadow-slate-200/60 border border-slate-200/70">
-          
+    <div className="min-h-screen w-screen flex flex-col items-center justify-center p-4 sm:p-6 bg-[#F7F8FA] text-slate-900 selection:bg-blue-100 selection:text-blue-900">
+      <div className="w-full max-w-[420px] space-y-5">
+        {/* Main Clean Surface Card */}
+        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-[0_8px_30px_rgba(15,23,42,0.05)] border border-slate-200/80">
           {/* Header Brand */}
-          <div className="text-center mb-6">
-            <div className="flex justify-center mb-4">
+          <div className="text-center mb-6 space-y-3">
+            <div className="flex justify-center">
               <ClassHubLogo size="lg" />
             </div>
 
-            {/* Backend Environment Status Badge */}
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold mb-3 border select-none transition-colors"
-              style={{
-                backgroundColor: isSupabaseConfigured ? '#ECFDF5' : '#FFFBEB',
-                borderColor: isSupabaseConfigured ? '#A7F3D0' : '#FDE68A',
-                color: isSupabaseConfigured ? '#065F46' : '#92400E'
-              }}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${isSupabaseConfigured ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-              <span>
-                {isSupabaseConfigured
-                  ? 'Cloud Database Supabase Connesso'
-                  : 'Modalità Demo & Test Locale Attiva'}
-              </span>
-            </div>
-            
             <AnimatePresence mode="wait">
               {mode === 'login' && (
                 <motion.div
                   key="title-login"
-                  initial={{ opacity: 0, y: 5 }}
+                  initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -5 }}
-                  transition={{ duration: 0.15 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.14 }}
+                  className="space-y-1"
                 >
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                  <h1 className="text-2xl font-bold tracking-tight text-slate-900 text-balance">
                     Bentornato su ClassHub
                   </h1>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-1 font-medium">
-                    Accedi per entrare nella tua classe.
+                  <p className="text-xs sm:text-sm text-slate-500">
+                    Accedi all'aula virtuale della tua classe.
                   </p>
                 </motion.div>
               )}
@@ -233,15 +215,16 @@ export const AuthPage: React.FC = () => {
               {mode === 'register' && (
                 <motion.div
                   key="title-register"
-                  initial={{ opacity: 0, y: 5 }}
+                  initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -5 }}
-                  transition={{ duration: 0.15 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.14 }}
+                  className="space-y-1"
                 >
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                  <h1 className="text-2xl font-bold tracking-tight text-slate-900 text-balance">
                     Crea il tuo account
                   </h1>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-1 font-medium">
+                  <p className="text-xs sm:text-sm text-slate-500">
                     Registrati per entrare a far parte della tua classe.
                   </p>
                 </motion.div>
@@ -250,15 +233,16 @@ export const AuthPage: React.FC = () => {
               {mode === 'forgot_password' && (
                 <motion.div
                   key="title-forgot"
-                  initial={{ opacity: 0, y: 5 }}
+                  initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -5 }}
-                  transition={{ duration: 0.15 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.14 }}
+                  className="space-y-1"
                 >
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                  <h1 className="text-2xl font-bold tracking-tight text-slate-900 text-balance">
                     Recupera password
                   </h1>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-1 font-medium">
+                  <p className="text-xs sm:text-sm text-slate-500">
                     Inserisci la tua email per reimpostare la password.
                   </p>
                 </motion.div>
@@ -301,9 +285,7 @@ export const AuthPage: React.FC = () => {
           {mode === 'login' && (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Email
-                </label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Email</label>
                 <div className="relative">
                   <input
                     type="email"
@@ -312,24 +294,22 @@ export const AuthPage: React.FC = () => {
                     placeholder="m.rossi@liceo.edu.it"
                     required
                     disabled={loading}
-                    className="w-full px-3.5 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3.5 pr-10 py-2 bg-slate-50/70 focus:bg-white border border-slate-200/90 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
                   />
-                  <Mail className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                  <Mail className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Password
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">Password</label>
                   <button
                     type="button"
                     onClick={() => {
                       clearErrors();
                       setMode('forgot_password');
                     }}
-                    className="text-xs font-semibold text-[#2563EB] hover:text-blue-700 transition"
+                    className="text-xs font-semibold text-[#2563EB] hover:text-blue-700 transition cursor-pointer"
                   >
                     Password dimenticata?
                   </button>
@@ -342,13 +322,13 @@ export const AuthPage: React.FC = () => {
                     placeholder="••••••••"
                     required
                     disabled={loading}
-                    className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3.5 pr-11 py-2 bg-slate-50/70 focus:bg-white border border-slate-200/90 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
                     tabIndex={-1}
-                    className="absolute right-3 top-2.5 p-1 text-slate-400 hover:text-slate-600 transition"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 transition cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -358,7 +338,7 @@ export const AuthPage: React.FC = () => {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 px-4 bg-[#2563EB] hover:bg-blue-700 active:scale-[0.99] text-white font-semibold rounded-xl text-sm transition shadow-sm shadow-blue-500/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:pointer-events-none"
+                className="w-full min-h-[44px] py-2.5 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-semibold rounded-xl text-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:pointer-events-none"
               >
                 {loading ? (
                   <>
@@ -374,11 +354,9 @@ export const AuthPage: React.FC = () => {
 
           {mode === 'register' && (
             <form onSubmit={handleRegister} className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 [&>*]:min-w-0">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nome
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nome</label>
                   <input
                     type="text"
                     value={firstName}
@@ -386,13 +364,11 @@ export const AuthPage: React.FC = () => {
                     placeholder="Marco"
                     required
                     disabled={loading}
-                    className="w-full px-3 py-2 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 bg-slate-50/70 focus:bg-white border border-slate-200/90 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Cognome
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Cognome</label>
                   <input
                     type="text"
                     value={lastName}
@@ -400,15 +376,13 @@ export const AuthPage: React.FC = () => {
                     placeholder="Rossi"
                     required
                     disabled={loading}
-                    className="w-full px-3 py-2 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 bg-slate-50/70 focus:bg-white border border-slate-200/90 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Email
-                </label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
                 <input
                   type="email"
                   value={email}
@@ -416,14 +390,12 @@ export const AuthPage: React.FC = () => {
                   placeholder="m.rossi@liceo.edu.it"
                   required
                   disabled={loading}
-                  className="w-full px-3 py-2 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 bg-slate-50/70 focus:bg-white border border-slate-200/90 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Password
-                </label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
@@ -432,15 +404,15 @@ export const AuthPage: React.FC = () => {
                     placeholder="Almeno 6 caratteri"
                     required
                     disabled={loading}
-                    className="w-full pl-3 pr-10 py-2 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3 sm:pl-3.5 pr-11 py-2 bg-slate-50/70 focus:bg-white border border-slate-200/90 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
                     tabIndex={-1}
-                    className="absolute right-2.5 top-2 p-1 text-slate-400 hover:text-slate-600"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 cursor-pointer"
                   >
-                    {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
@@ -457,23 +429,26 @@ export const AuthPage: React.FC = () => {
                     placeholder="Ripeti password"
                     required
                     disabled={loading}
-                    className="w-full pl-3 pr-10 py-2 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3 sm:pl-3.5 pr-11 py-2 bg-slate-50/70 focus:bg-white border border-slate-200/90 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
                   />
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                     tabIndex={-1}
-                    className="absolute right-2.5 top-2 p-1 text-slate-400 hover:text-slate-600"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 cursor-pointer"
                   >
-                    {showConfirmPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    {showConfirmPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
                   </button>
                 </div>
               </div>
 
-              {/* Predefined Avatar Selection (No personal photos allowed) */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Scegli il tuo Avatar di classe
+                  Avatar di classe
                 </label>
                 <div className="flex items-center gap-2 overflow-x-auto py-1 px-0.5 no-scrollbar">
                   {PREDEFINED_AVATARS.map((av) => {
@@ -483,9 +458,9 @@ export const AuthPage: React.FC = () => {
                         key={av.id}
                         type="button"
                         onClick={() => setSelectedAvatarId(av.id)}
-                        className={`p-1 rounded-2xl transition border-2 shrink-0 ${
-                          isSelected 
-                            ? 'border-blue-600 ring-2 ring-blue-500/20 scale-105 shadow-xs' 
+                        className={`p-1 rounded-2xl transition border-2 shrink-0 cursor-pointer ${
+                          isSelected
+                            ? 'border-[#2563EB] ring-2 ring-blue-500/20 scale-105'
                             : 'border-transparent opacity-70 hover:opacity-100'
                         }`}
                         title={av.name}
@@ -500,7 +475,7 @@ export const AuthPage: React.FC = () => {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full mt-2 py-2.5 px-4 bg-[#2563EB] hover:bg-blue-700 active:scale-[0.99] text-white font-semibold rounded-xl text-sm transition shadow-sm shadow-blue-500/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:pointer-events-none"
+                className="w-full min-h-[44px] mt-2 py-2.5 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-semibold rounded-xl text-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:pointer-events-none"
               >
                 {loading ? (
                   <>
@@ -528,16 +503,16 @@ export const AuthPage: React.FC = () => {
                     placeholder="m.rossi@liceo.edu.it"
                     required
                     disabled={loading}
-                    className="w-full px-3.5 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3.5 pr-10 py-2 bg-slate-50/70 focus:bg-white border border-slate-200/90 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
                   />
-                  <Mail className="w-4 h-4 text-slate-400 absolute right-3.5 top-3 pointer-events-none" />
+                  <Mail className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 px-4 bg-[#2563EB] hover:bg-blue-700 active:scale-[0.99] text-white font-semibold rounded-xl text-sm transition shadow-sm shadow-blue-500/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:pointer-events-none"
+                className="w-full min-h-[44px] py-2.5 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-semibold rounded-xl text-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:pointer-events-none"
               >
                 {loading ? (
                   <>
@@ -555,7 +530,7 @@ export const AuthPage: React.FC = () => {
                   clearErrors();
                   setMode('login');
                 }}
-                className="w-full py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 transition flex items-center justify-center gap-1.5"
+                className="w-full py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 transition flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Torna al Login</span>
@@ -563,11 +538,11 @@ export const AuthPage: React.FC = () => {
             </form>
           )}
 
-          {/* Bottom Switcher (Only for login & register) */}
+          {/* Bottom Switcher */}
           {mode !== 'forgot_password' && (
             <div className="mt-5 pt-4 border-t border-slate-100 text-center">
               {mode === 'login' ? (
-                <p className="text-xs text-slate-500 font-medium">
+                <p className="text-xs text-slate-500">
                   Non hai ancora un account?{' '}
                   <button
                     type="button"
@@ -575,13 +550,13 @@ export const AuthPage: React.FC = () => {
                       clearErrors();
                       setMode('register');
                     }}
-                    className="font-bold text-[#2563EB] hover:text-blue-700 transition ml-1"
+                    className="font-semibold text-[#2563EB] hover:text-blue-700 transition ml-1 cursor-pointer"
                   >
                     Crea account
                   </button>
                 </p>
               ) : (
-                <p className="text-xs text-slate-500 font-medium">
+                <p className="text-xs text-slate-500">
                   Hai già un account?{' '}
                   <button
                     type="button"
@@ -589,7 +564,7 @@ export const AuthPage: React.FC = () => {
                       clearErrors();
                       setMode('login');
                     }}
-                    className="font-bold text-[#2563EB] hover:text-blue-700 transition ml-1"
+                    className="font-semibold text-[#2563EB] hover:text-blue-700 transition ml-1 cursor-pointer"
                   >
                     Accedi
                   </button>
@@ -597,14 +572,13 @@ export const AuthPage: React.FC = () => {
               )}
             </div>
           )}
-
         </div>
 
-
-        {/* Minimal Footer & Legal Links */}
-        <div className="mt-4 text-center space-y-2">
-          <p className="text-[11px] text-slate-400 font-medium">
-            ClassHub — Sistema sicuro di gestione classe scolastica
+        {/* Quiet Legal Footer */}
+        <div className="text-center space-y-1.5">
+          <p className="text-[11px] text-slate-400">
+            ClassHub ·{' '}
+            {isSupabaseConfigured ? 'Sincronizzazione cloud attiva' : 'Modalità locale'}
           </p>
           <div className="flex items-center justify-center gap-3 text-xs text-slate-400">
             <button
@@ -613,27 +587,24 @@ export const AuthPage: React.FC = () => {
                 window.history.pushState({}, '', '/privacy');
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }}
-              className="hover:text-slate-700 underline-offset-2 hover:underline transition cursor-pointer"
+              className="hover:text-slate-700 hover:underline transition cursor-pointer"
             >
               Privacy Policy
             </button>
-            <span className="text-slate-300">•</span>
+            <span className="text-slate-300">·</span>
             <button
               type="button"
               onClick={() => {
                 window.history.pushState({}, '', '/terms');
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }}
-              className="hover:text-slate-700 underline-offset-2 hover:underline transition cursor-pointer"
+              className="hover:text-slate-700 hover:underline transition cursor-pointer"
             >
               Termini di Servizio
             </button>
           </div>
         </div>
       </div>
-
     </div>
   );
 };
-
-

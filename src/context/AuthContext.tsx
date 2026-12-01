@@ -15,6 +15,7 @@ interface AuthContextType {
   isStudent: boolean;
   isController: boolean;
   isAdmin: boolean;
+  effectiveRole: UserRole;
   activeClassId: string;
   isDeveloperModeActive: boolean;
   developerSimulationRole: UserRole;
@@ -542,7 +543,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // REAL SUPABASE INTEGRATION VIA RPC
-    if (isSupabaseConfigured && supabase) {
+    if (isSupabaseConfigured && supabase && isValidUUID(profile.uid)) {
       const res = await classAdapter.joinClassByCode(cleanCode);
       await reloadUserData(profile.uid);
       return { success: true, className: res.className };
@@ -587,7 +588,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!profile) throw new Error('Utente non autenticato.');
 
     // REAL SUPABASE INTEGRATION VIA RPC
-    if (isSupabaseConfigured && supabase) {
+    if (isSupabaseConfigured && supabase && isValidUUID(profile.uid)) {
       const res = await classAdapter.createClass(name, schoolName, academicYear, true);
       await reloadUserData(profile.uid);
       return res;
@@ -641,7 +642,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const switchActiveClass = async (classId: string) => {
     if (!profile) return;
 
-    if (isSupabaseConfigured && supabase) {
+    if (isSupabaseConfigured && supabase && isValidUUID(profile.uid) && isValidUUID(classId)) {
       await classAdapter.setActiveClass(classId);
       await reloadUserData(profile.uid);
       return;
@@ -670,7 +671,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateUserRole = async (targetUid: string, newRole: UserRole) => {
     if (!currentClass) return;
 
-    if (isSupabaseConfigured && supabase) {
+    if (isSupabaseConfigured && supabase && isValidUUID(currentClass.id) && isValidUUID(targetUid)) {
       await classAdapter.updateUserRole(currentClass.id, targetUid, newRole);
       await reloadUserData(profile?.uid || targetUid);
       return;
@@ -689,7 +690,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateProfileAvatar = async (avatarId: string) => {
     if (!profile) return;
 
-    if (isSupabaseConfigured && supabase) {
+    if (isSupabaseConfigured && supabase && isValidUUID(profile.uid)) {
       await authAdapter.updateProfileAvatar(profile.uid, avatarId);
       await reloadUserData(profile.uid);
       return;
@@ -707,7 +708,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cleanFn = firstName.trim() || profile.firstName;
     const ln = lastName.trim();
 
-    if (isSupabaseConfigured && supabase) {
+    if (isSupabaseConfigured && supabase && isValidUUID(profile.uid)) {
       await authAdapter.saveProfile({
         ...profile,
         firstName: cleanFn,
@@ -727,7 +728,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const leaveClass = async () => {
     if (!profile || !currentClass) return;
 
-    if (isSupabaseConfigured && supabase) {
+    if (isSupabaseConfigured && supabase && isValidUUID(profile.uid) && isValidUUID(currentClass.id)) {
       await classAdapter.leaveClass(profile.uid, currentClass.id);
       await reloadUserData(profile.uid);
       return;
@@ -780,6 +781,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isStudent,
     isController,
     isAdmin,
+    effectiveRole,
     activeClassId,
     isDeveloperModeActive,
     developerSimulationRole,
@@ -806,6 +808,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isStudent,
     isController,
     isAdmin,
+    effectiveRole,
     activeClassId,
     isDeveloperModeActive,
     developerSimulationRole

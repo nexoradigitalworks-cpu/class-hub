@@ -198,3 +198,89 @@ export interface SubjectItem {
   description?: string;
   classId?: string;
 }
+
+export type FamilyRelationType = 'GENITORE' | 'TUTORE' | 'ALTRO';
+
+export interface StudentPersonalDetails {
+  userId: string;
+  birthDate?: string; // YYYY-MM-DD
+  birthPlace?: string;
+  phone?: string;
+  residenceCity?: string;
+  appleCalendarEnabled?: boolean;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface StudentFamilyContact {
+  id: string;
+  studentId: string;
+  firstName: string;
+  lastName: string;
+  relationType: FamilyRelationType;
+  relationLabel?: string;
+  phone: string;
+  email: string;
+  isPrimary?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface StudentSensitiveInfo {
+  userId: string;
+  allergies?: string;
+  medicalNotes?: string;
+  importantNotes?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export type ProfileSectionKey = 'identity' | 'anagrafica' | 'contacts' | 'family' | 'sensitive';
+
+export interface MissingProfileField {
+  key: string;
+  label: string;
+  section: ProfileSectionKey;
+}
+
+export interface ProfileCompletionSummary {
+  percentage: number;
+  completedCount: number;
+  totalCount: number;
+  missingItems: MissingProfileField[];
+  hasSensitiveInfo: boolean;
+  hasStartedModule: boolean;
+}
+
+export interface StudentProfileBundle {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  email: string;
+  avatarId: string;
+  role: UserRole;
+  classId?: string | null;
+  className?: string | null;
+  details: StudentPersonalDetails;
+  familyContacts: StudentFamilyContact[];
+  sensitiveInfo?: StudentSensitiveInfo | null;
+  completion: ProfileCompletionSummary;
+}
+
+export interface StudentDirectoryEntry {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  email: string;
+  avatarId: string;
+  role: UserRole;
+  joinedAt: string;
+  birthDate?: string;
+  phone?: string;
+  updatedAt?: string;
+  familyCount: number;
+  completion: ProfileCompletionSummary;
+}
+

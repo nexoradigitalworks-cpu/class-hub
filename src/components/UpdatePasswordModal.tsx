@@ -97,7 +97,7 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
 
         {!success && (
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
+            <div className="w-full min-w-0">
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Nuova Password
               </label>
@@ -109,20 +109,20 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
                   placeholder="Almeno 6 caratteri"
                   required
                   disabled={loading}
-                  className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3.5 pr-10 py-2 bg-slate-50/70 border border-slate-200 rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   tabIndex={-1}
-                  className="absolute right-3 top-2.5 p-1 text-slate-400 hover:text-slate-600 transition"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 transition cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
 
-            <div>
+            <div className="w-full min-w-0">
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Conferma Nuova Password
               </label>
@@ -134,13 +134,13 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
                   placeholder="Ripeti la nuova password"
                   required
                   disabled={loading}
-                  className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3.5 pr-10 py-2 bg-slate-50/70 border border-slate-200 rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
                 <button
                   type="button"
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                   tabIndex={-1}
-                  className="absolute right-3 top-2.5 p-1 text-slate-400 hover:text-slate-600 transition"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 transition cursor-pointer"
                 >
                   {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>

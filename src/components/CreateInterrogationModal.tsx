@@ -169,7 +169,7 @@ export const CreateInterrogationModal: React.FC<Props> = ({
 
         <form onSubmit={handleSubmit} className="space-y-4 pt-4">
           {/* Titolo / Argomento */}
-          <div>
+          <div className="w-full min-w-0">
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
               Argomento o Titolo della Sessione <span className="text-red-500">*</span>
             </label>
@@ -178,13 +178,13 @@ export const CreateInterrogationModal: React.FC<Props> = ({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition shadow-2xs"
+              className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition shadow-2xs"
               placeholder="Es. Interrogazione Filosofia: Il pessimismo di Schopenhauer"
             />
           </div>
 
           {/* Grid: Materia & Data */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start [&>*]:min-w-0">
             <div className="w-full min-w-0">
               <FormSelect
                 label="Materia Orale"
@@ -204,13 +204,13 @@ export const CreateInterrogationModal: React.FC<Props> = ({
                 required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer box-border"
+                className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
               />
             </div>
           </div>
 
           {/* Grid: Capienza & Docente */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start [&>*]:min-w-0">
             <div className="w-full min-w-0">
               <FormSelect
                 label="Capienza Volontari"
@@ -227,21 +227,21 @@ export const CreateInterrogationModal: React.FC<Props> = ({
                 type="text"
                 value={teacher}
                 onChange={(e) => setTeacher(e.target.value)}
-                className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs box-border"
+                className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs"
                 placeholder="Es. Prof.ssa Martini"
               />
             </div>
           </div>
 
           {/* Grid: Orari */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start [&>*]:min-w-0">
             <div className="w-full min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">Ora Inizio</label>
               <input
                 type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer box-border"
+                className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
               />
             </div>
             <div className="w-full min-w-0">
@@ -250,19 +250,19 @@ export const CreateInterrogationModal: React.FC<Props> = ({
                 type="time"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="w-full h-11 px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer box-border"
+                className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
               />
             </div>
           </div>
 
           {/* Note */}
-          <div>
+          <div className="w-full min-w-0">
             <label className="block text-xs font-bold text-slate-700 mb-1.5">Capitoli / Pagine da Preparare (Opzionale)</label>
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs"
+              className="block w-full min-w-0 max-w-full box-border px-3 sm:px-3.5 py-2.5 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs"
               placeholder="Es. Pagine 210-245, esercizi allegati su Classroom..."
             />
           </div>
