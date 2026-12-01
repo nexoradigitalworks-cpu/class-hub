@@ -2111,6 +2111,8 @@ function mapFamilyRow(r: any): StudentFamilyContact {
   };
 }
 
+let studentTablesMissingInCloud = false;
+
 export const studentProfileAdapter = {
   async getStudentProfile(
     targetUserId: string,
@@ -2121,7 +2123,7 @@ export const studentProfileAdapter = {
   ): Promise<StudentProfileBundle> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
 
-    const useLocal = !isSupabaseConfigured || !supabase || !isValidUUID(targetUserId);
+    const useLocal = !isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud;
 
     if (useLocal) {
       const user = localStore.getUser(targetUserId);
@@ -2322,7 +2324,7 @@ export const studentProfileAdapter = {
   ): Promise<StudentPersonalDetails> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
 
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud) {
       return localStore.upsertStudentPersonalDetails(targetUserId, updates, viewerUserId);
     }
 
@@ -2344,6 +2346,10 @@ export const studentProfileAdapter = {
       .single();
 
     if (error || !data) {
+      if (isSchemaCacheError(error)) {
+        studentTablesMissingInCloud = true;
+        return localStore.upsertStudentPersonalDetails(targetUserId, updates, viewerUserId);
+      }
       logger.adapter('error', 'Errore salvataggio dati anagrafici studente', { error: error?.message });
       throw new Error(error?.message || 'Errore durante il salvataggio dei dati anagrafici.');
     }
@@ -2420,53 +2426,69 @@ export const studentProfileAdapter = {
       throw new Error('Inserisci almeno un recapito (telefono o email) per il referente.');
     }
 
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud) {
       return localStore.upsertStudentFamilyContact(targetUserId, contact);
     }
 
-    if (contact.isPrimary) {
-      await supabase
-        .from('student_family_contacts')
-        .update({ is_primary: false })
-        .eq('student_id', targetUserId);
-    }
-
-    const payload: Record<string, any> = {
-      student_id: targetUserId,
-      first_name: contact.firstName.trim(),
-      last_name: contact.lastName.trim(),
-      relation_type: contact.relationType,
-      relation_label: contact.relationType === 'ALTRO' ? (contact.relationLabel?.trim() || null) : null,
-      phone: contact.phone.trim(),
-      email: contact.email.trim(),
-      is_primary: Boolean(contact.isPrimary),
-      updated_at: new Date().toISOString()
-    };
-
-    if (contact.id && isValidUUID(contact.id)) {
-      const { data, error } = await supabase
-        .from('student_family_contacts')
-        .update(payload as any)
-        .eq('id', contact.id)
-        .eq('student_id', targetUserId)
-        .select()
-        .single();
-
-      if (error || !data) {
-        throw new Error(error?.message || 'Impossibile aggiornare il referente familiare.');
+    try {
+      if (contact.isPrimary) {
+        await supabase
+          .from('student_family_contacts')
+          .update({ is_primary: false })
+          .eq('student_id', targetUserId);
       }
-      return mapFamilyRow(data);
-    } else {
-      const { data, error } = await supabase
-        .from('student_family_contacts')
-        .insert(payload as any)
-        .select()
-        .single();
 
-      if (error || !data) {
-        throw new Error(error?.message || 'Impossibile aggiungere il referente familiare.');
+      const payload: Record<string, any> = {
+        student_id: targetUserId,
+        first_name: contact.firstName.trim(),
+        last_name: contact.lastName.trim(),
+        relation_type: contact.relationType,
+        relation_label: contact.relationType === 'ALTRO' ? (contact.relationLabel?.trim() || null) : null,
+        phone: contact.phone.trim(),
+        email: contact.email.trim(),
+        is_primary: Boolean(contact.isPrimary),
+        updated_at: new Date().toISOString()
+      };
+
+      if (contact.id && isValidUUID(contact.id)) {
+        const { data, error } = await supabase
+          .from('student_family_contacts')
+          .update(payload as any)
+          .eq('id', contact.id)
+          .eq('student_id', targetUserId)
+          .select()
+          .single();
+
+        if (error || !data) {
+          if (isSchemaCacheError(error)) {
+            studentTablesMissingInCloud = true;
+            return localStore.upsertStudentFamilyContact(targetUserId, contact);
+          }
+          throw new Error(error?.message || 'Impossibile aggiornare il referente familiare.');
+        }
+        return mapFamilyRow(data);
+      } else {
+        const { data, error } = await supabase
+          .from('student_family_contacts')
+          .insert(payload as any)
+          .select()
+          .single();
+
+        if (error || !data) {
+          if (isSchemaCacheError(error)) {
+            studentTablesMissingInCloud = true;
+            return localStore.upsertStudentFamilyContact(targetUserId, contact);
+          }
+          throw new Error(error?.message || 'Impossibile aggiungere il referente familiare.');
+        }
+        return mapFamilyRow(data);
       }
-      return mapFamilyRow(data);
+    } catch (err: any) {
+      if (isSchemaCacheError(err)) {
+        studentTablesMissingInCloud = true;
+        return localStore.upsertStudentFamilyContact(targetUserId, contact);
+      }
+      throw err;
     }
   },
 
@@ -2502,7 +2524,7 @@ export const studentProfileAdapter = {
   ): Promise<StudentSensitiveInfo> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
 
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud) {
       return localStore.upsertStudentSensitiveInfo(targetUserId, info, viewerUserId);
     }
 
@@ -2522,6 +2544,10 @@ export const studentProfileAdapter = {
       .single();
 
     if (error || !data) {
+      if (isSchemaCacheError(error)) {
+        studentTablesMissingInCloud = true;
+        return localStore.upsertStudentSensitiveInfo(targetUserId, info, viewerUserId);
+      }
       logger.adapter('error', 'Errore salvataggio informazioni riservate', { error: error?.message });
       throw new Error(error?.message || 'Errore durante il salvataggio delle informazioni riservate.');
     }
@@ -2545,7 +2571,7 @@ export const studentProfileAdapter = {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
     const nowIso = new Date().toISOString();
 
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId)) {
+    if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud) {
       const saved = localStore.upsertStudentPersonalDetails(
         targetUserId,
         {
@@ -2575,6 +2601,18 @@ export const studentProfileAdapter = {
       .single();
 
     if (error) {
+      if (isSchemaCacheError(error)) {
+        studentTablesMissingInCloud = true;
+        const saved = localStore.upsertStudentPersonalDetails(
+          targetUserId,
+          {
+            ...currentDetails,
+            updatedAt: nowIso
+          },
+          viewerUserId
+        );
+        return saved.updatedAt || nowIso;
+      }
       logger.adapter('error', 'Errore conferma completamento profilo studente', { error: error.message });
       throw new Error(error.message);
     }
@@ -2597,7 +2635,7 @@ export const studentProfileAdapter = {
     const members = await classAdapter.getMembersOfClass(classId);
     if (members.length === 0) return [];
 
-    const useLocal = !isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test';
+    const useLocal = !isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test' || studentTablesMissingInCloud;
 
     if (useLocal) {
       return members.map((m) => {
@@ -2643,6 +2681,37 @@ export const studentProfileAdapter = {
           .select('id, student_id, first_name, phone, email, updated_at')
           .in('student_id', userIds)
       ]);
+
+      if (isSchemaCacheError(profilesRes.error) || isSchemaCacheError(familyRes.error)) {
+        studentTablesMissingInCloud = true;
+        return members.map((m) => {
+          const details = localStore.getStudentPersonalDetails(m.userId);
+          const family = localStore.getStudentFamilyContacts(m.userId);
+          const completion = calculateProfileCompletion({
+            firstName: m.firstName,
+            lastName: m.lastName,
+            email: m.email,
+            details,
+            familyContacts: family
+          });
+
+          return {
+            userId: m.userId,
+            firstName: m.firstName,
+            lastName: m.lastName,
+            fullName: `${m.firstName} ${m.lastName}`.trim(),
+            email: m.email,
+            avatarId: m.avatarId,
+            role: m.role,
+            joinedAt: m.joinedAt,
+            birthDate: details.birthDate,
+            phone: details.phone,
+            updatedAt: details.updatedAt,
+            familyCount: family.length,
+            completion
+          };
+        });
+      }
 
       const detailsByUser = new Map<string, any>();
       ((profilesRes.data as any[]) || []).forEach(r => detailsByUser.set(r.user_id, r));
