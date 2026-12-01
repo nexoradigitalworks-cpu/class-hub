@@ -398,38 +398,69 @@ create table if not exists public.representation_items (
 
 create index if not exists idx_representation_class on public.representation_items(class_id);
 
--- 14. ENSURE POSTGREST FOREIGN KEYS TO PROFILES
+-- 14. ENSURE POSTGREST FOREIGN KEYS TO PROFILES (without creating duplicate FKs)
 do $$
+declare
+  v_item record;
+  v_fk_count int;
 begin
-  if not exists (select 1 from pg_constraint where conname = 'class_members_user_id_profiles_fkey') then
-    alter table public.class_members add constraint class_members_user_id_profiles_fkey foreign key (user_id) references public.profiles(id) on delete cascade;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'events_author_id_profiles_fkey') then
-    alter table public.events add constraint events_author_id_profiles_fkey foreign key (author_id) references public.profiles(id) on delete cascade;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'interrogations_created_by_profiles_fkey') then
-    alter table public.interrogations add constraint interrogations_created_by_profiles_fkey foreign key (created_by) references public.profiles(id) on delete cascade;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'interrogation_volunteers_user_id_profiles_fkey') then
-    alter table public.interrogation_volunteers add constraint interrogation_volunteers_user_id_profiles_fkey foreign key (user_id) references public.profiles(id) on delete cascade;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'notices_author_id_profiles_fkey') then
-    alter table public.notices add constraint notices_author_id_profiles_fkey foreign key (author_id) references public.profiles(id) on delete cascade;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'materials_uploaded_by_profiles_fkey') then
-    alter table public.materials add constraint materials_uploaded_by_profiles_fkey foreign key (uploaded_by) references public.profiles(id) on delete cascade;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'surveys_author_id_profiles_fkey') then
-    alter table public.surveys add constraint surveys_author_id_profiles_fkey foreign key (author_id) references public.profiles(id) on delete cascade;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'survey_votes_user_id_profiles_fkey') then
-    alter table public.survey_votes add constraint survey_votes_user_id_profiles_fkey foreign key (user_id) references public.profiles(id) on delete cascade;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'representation_items_author_id_profiles_fkey') then
-    alter table public.representation_items add constraint representation_items_author_id_profiles_fkey foreign key (author_id) references public.profiles(id) on delete cascade;
-  end if;
+  for v_item in
+    select * from (values
+      ('class_members', 'user_id', 'class_members_user_id_profiles_fkey'),
+      ('events', 'author_id', 'events_author_id_profiles_fkey'),
+      ('interrogations', 'created_by', 'interrogations_created_by_profiles_fkey'),
+      ('interrogation_volunteers', 'user_id', 'interrogation_volunteers_user_id_profiles_fkey'),
+      ('notices', 'author_id', 'notices_author_id_profiles_fkey'),
+      ('materials', 'uploaded_by', 'materials_uploaded_by_profiles_fkey'),
+      ('surveys', 'author_id', 'surveys_author_id_profiles_fkey'),
+      ('survey_votes', 'user_id', 'survey_votes_user_id_profiles_fkey'),
+      ('representation_items', 'author_id', 'representation_items_author_id_profiles_fkey')
+    ) as t(tbl_name, col_name, fk_name)
+  loop
+    select count(*) into v_fk_count
+    from pg_constraint c
+    join pg_class rel on rel.oid = c.conrelid
+    join pg_namespace n on n.oid = rel.relnamespace
+    join pg_attribute a on a.attrelid = rel.oid and a.attnum = any(c.conkey)
+    where n.nspname = 'public'
+      and rel.relname = v_item.tbl_name
+      and c.contype = 'f'
+      and c.confrelid = 'public.profiles'::regclass
+      and a.attname = v_item.col_name;
+
+    if v_fk_count = 0 then
+      execute format(
+        'alter table public.%I add constraint %I foreign key (%I) references public.profiles(id) on delete cascade',
+        v_item.tbl_name, v_item.fk_name, v_item.col_name
+      );
+    elsif v_fk_count > 1 and exists (
+      select 1 from pg_constraint c
+      join pg_class rel on rel.oid = c.conrelid
+      join pg_namespace n on n.oid = rel.relnamespace
+      where n.nspname = 'public' and rel.relname = v_item.tbl_name and c.conname = v_item.fk_name
+    ) then
+      execute format('alter table public.%I drop constraint %I', v_item.tbl_name, v_item.fk_name);
+    end if;
+  end loop;
 exception when others then null;
 end $$;
+
+grant select, insert, update, delete on
+  public.profiles,
+  public.classes,
+  public.class_members,
+  public.subjects,
+  public.timetable_slots,
+  public.events,
+  public.interrogations,
+  public.interrogation_volunteers,
+  public.notices,
+  public.materials,
+  public.surveys,
+  public.survey_options,
+  public.survey_votes,
+  public.representation_items
+to authenticated;
 
 -- 15. SECURE RLS HELPER FUNCTIONS (SECURITY DEFINER, explicit search_path)
 create or replace function public.is_class_member(p_class_id uuid, p_user_id uuid default auth.uid())
@@ -1208,3 +1239,5 @@ create policy "Author or Admin can delete representation items"
     author_id = auth.uid() or
     public.get_class_role(class_id, auth.uid()) = 'ADMIN'
   );
+
+notify pgrst, 'reload schema';

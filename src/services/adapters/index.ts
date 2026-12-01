@@ -216,6 +216,13 @@ export const authAdapter = {
       return;
     }
 
+    const resolvedActiveClassId =
+      profile.activeClassId && isValidUUID(profile.activeClassId)
+        ? profile.activeClassId
+        : profile.classId && isValidUUID(profile.classId)
+          ? profile.classId
+          : undefined;
+
     const { error } = await supabase
       .from('profiles')
       .update({
@@ -223,7 +230,7 @@ export const authAdapter = {
         last_name: profile.lastName,
         ...(profile.email?.trim() ? { email: profile.email.trim() } : {}),
         avatar_id: profile.avatarId,
-        active_class_id: profile.activeClassId && isValidUUID(profile.activeClassId) ? profile.activeClassId : null,
+        ...(resolvedActiveClassId ? { active_class_id: resolvedActiveClassId } : {}),
         updated_at: new Date().toISOString()
       })
       .eq('id', profile.uid);
@@ -442,19 +449,53 @@ export const classAdapter = {
         .select('*, classes(name, code)')
         .eq('user_id', userId);
 
-      if (error) {
-        logger.adapter('warn', 'Errore recupero memberships cloud', { error: error.message });
-        return [];
+      if (!error && data) {
+        return data.map((item: any) => ({
+          classId: item.class_id,
+          className: item.classes?.name || 'Classe',
+          classCode: item.classes?.code || 'CODICE',
+          role: item.role as UserRole,
+          joinedAt: item.joined_at
+        }));
       }
-      if (!data) return [];
 
-      return data.map((item: any) => ({
-        classId: item.class_id,
-        className: item.classes?.name || 'Classe',
-        classCode: item.classes?.code || 'CODICE',
-        role: item.role as UserRole,
-        joinedAt: item.joined_at
-      }));
+      if (error) {
+        logger.adapter('warn', 'Fallback recupero memberships cloud senza join', { error: error.message });
+        const { data: rawMemberships, error: rawErr } = await supabase
+          .from('class_members')
+          .select('*')
+          .eq('user_id', userId);
+
+        if (rawErr || !rawMemberships) {
+          logger.adapter('warn', 'Errore recupero memberships cloud', { error: rawErr?.message || error.message });
+          return [];
+        }
+
+        const classIds = Array.from(new Set(rawMemberships.map((m: any) => m.class_id).filter(isValidUUID)));
+        const classesMap = new Map<string, { name: string; code: string }>();
+        if (classIds.length > 0) {
+          const { data: classesData } = await supabase
+            .from('classes')
+            .select('id, name, code')
+            .in('id', classIds);
+          (classesData || []).forEach((c: any) => {
+            classesMap.set(c.id, { name: c.name, code: c.code });
+          });
+        }
+
+        return rawMemberships.map((item: any) => {
+          const cls = classesMap.get(item.class_id);
+          return {
+            classId: item.class_id,
+            className: cls?.name || 'Classe',
+            classCode: cls?.code || 'CODICE',
+            role: item.role as UserRole,
+            joinedAt: item.joined_at
+          };
+        });
+      }
+
+      return [];
     } catch (err: any) {
       logger.adapter('error', 'Eccezione recupero memberships cloud', { error: err?.message });
       return [];
@@ -472,23 +513,65 @@ export const classAdapter = {
         .select('*, profiles(first_name, last_name, email, avatar_id)')
         .eq('class_id', classId);
 
-      if (error) {
-        logger.adapter('warn', 'Errore recupero membri classe cloud', { error: error.message });
-        return [];
+      if (!error && data) {
+        return data.map((item: any) => {
+          const rawLast = item.profiles?.last_name || '';
+          return {
+            id: item.id,
+            userId: item.user_id,
+            classId: item.class_id,
+            firstName: item.profiles?.first_name || '',
+            lastName: isPlaceholderLastName(rawLast) ? '' : rawLast,
+            email: item.profiles?.email || '',
+            role: item.role as UserRole,
+            avatarId: item.profiles?.avatar_id || 'avatar-blue',
+            joinedAt: item.joined_at
+          };
+        });
       }
-      if (!data) return [];
 
-      return data.map((item: any) => ({
-        id: item.id,
-        userId: item.user_id,
-        classId: item.class_id,
-        firstName: item.profiles?.first_name || '',
-        lastName: item.profiles?.last_name || '',
-        email: item.profiles?.email || '',
-        role: item.role as UserRole,
-        avatarId: item.profiles?.avatar_id || 'avatar-blue',
-        joinedAt: item.joined_at
-      }));
+      if (error) {
+        logger.adapter('warn', 'Fallback recupero membri classe cloud senza embed PostgREST', { error: error.message });
+        const { data: rawMembers, error: rawErr } = await supabase
+          .from('class_members')
+          .select('*')
+          .eq('class_id', classId);
+
+        if (rawErr || !rawMembers) {
+          logger.adapter('warn', 'Errore recupero membri classe cloud', { error: rawErr?.message || error.message });
+          return [];
+        }
+
+        const userIds = Array.from(new Set(rawMembers.map((m: any) => m.user_id).filter(isValidUUID)));
+        const profilesMap = new Map<string, any>();
+        if (userIds.length > 0) {
+          const { data: profilesData } = await supabase
+            .from('profiles')
+            .select('id, first_name, last_name, email, avatar_id')
+            .in('id', userIds);
+          (profilesData || []).forEach((p: any) => {
+            profilesMap.set(p.id, p);
+          });
+        }
+
+        return rawMembers.map((item: any) => {
+          const prof = profilesMap.get(item.user_id);
+          const rawLast = prof?.last_name || '';
+          return {
+            id: item.id,
+            userId: item.user_id,
+            classId: item.class_id,
+            firstName: prof?.first_name || '',
+            lastName: isPlaceholderLastName(rawLast) ? '' : rawLast,
+            email: prof?.email || '',
+            role: item.role as UserRole,
+            avatarId: prof?.avatar_id || 'avatar-blue',
+            joinedAt: item.joined_at
+          };
+        });
+      }
+
+      return [];
     } catch (err: any) {
       logger.adapter('error', 'Eccezione recupero membri classe cloud', { error: err?.message });
       return [];
@@ -805,6 +888,7 @@ export const interrogationsAdapter = {
     }
 
     try {
+      let rows: any[] | null = null;
       const { data, error } = await supabase
         .from('interrogations')
         .select(`
@@ -820,13 +904,58 @@ export const interrogationsAdapter = {
         .eq('class_id', classId)
         .order('interrogation_date', { ascending: true });
 
-      if (error) {
-        logger.adapter('warn', 'Errore recupero interrogazioni cloud', { error: error.message });
-        return [];
-      }
-      if (!data) return [];
+      if (!error && data) {
+        rows = data as any[];
+      } else if (error) {
+        logger.adapter('warn', 'Fallback recupero interrogazioni cloud senza embed profiles', { error: error.message });
+        const { data: rawInters, error: interErr } = await supabase
+          .from('interrogations')
+          .select('*')
+          .eq('class_id', classId)
+          .order('interrogation_date', { ascending: true });
 
-      return data.map((item: any) => {
+        if (interErr || !rawInters) {
+          logger.adapter('warn', 'Errore recupero interrogazioni cloud', { error: interErr?.message || error.message });
+          return [];
+        }
+
+        const interIds = rawInters.map((i: any) => i.id).filter(isValidUUID);
+        const volsByInter = new Map<string, any[]>();
+
+        if (interIds.length > 0) {
+          const { data: rawVols } = await supabase
+            .from('interrogation_volunteers')
+            .select('*')
+            .in('interrogation_id', interIds);
+
+          const volUserIds = Array.from(new Set((rawVols || []).map((v: any) => v.user_id).filter(isValidUUID)));
+          const profilesMap = new Map<string, any>();
+          if (volUserIds.length > 0) {
+            const { data: profs } = await supabase
+              .from('profiles')
+              .select('id, first_name, last_name, avatar_id')
+              .in('id', volUserIds);
+            (profs || []).forEach((p: any) => profilesMap.set(p.id, p));
+          }
+
+          (rawVols || []).forEach((v: any) => {
+            const list = volsByInter.get(v.interrogation_id) || [];
+            list.push({
+              ...v,
+              profiles: profilesMap.get(v.user_id) || null
+            });
+            volsByInter.set(v.interrogation_id, list);
+          });
+        }
+
+        rows = rawInters.map((item: any) => ({
+          ...item,
+          interrogation_volunteers: volsByInter.get(item.id) || []
+        }));
+      }
+      if (!rows) return [];
+
+      return rows.map((item: any) => {
         const volunteersList = (item.interrogation_volunteers || []).map((v: any) => {
           const fn = v.profiles?.first_name || '';
           const ln = v.profiles?.last_name || '';
@@ -1821,6 +1950,7 @@ export const surveysAdapter = {
     }
 
     try {
+      let rows: any[] | null = null;
       const { data, error } = await supabase
         .from('surveys')
         .select(`
@@ -1840,13 +1970,38 @@ export const surveysAdapter = {
         .eq('class_id', classId)
         .order('created_at', { ascending: false });
 
-      if (error) {
-        logger.adapter('warn', 'Errore recupero sondaggi cloud', { error: error.message });
-        return [];
-      }
-      if (!data) return [];
+      if (!error && data) {
+        rows = data as any[];
+      } else if (error) {
+        logger.adapter('warn', 'Fallback recupero sondaggi cloud senza embed profiles', { error: error.message });
+        const fallbackRes = await supabase
+          .from('surveys')
+          .select(`
+            *,
+            survey_options (
+              id,
+              text,
+              sort_order
+            ),
+            survey_votes (
+              id,
+              option_id,
+              user_id
+            )
+          `)
+          .eq('class_id', classId)
+          .order('created_at', { ascending: false });
 
-      return data.map((s: any) => {
+        if (!fallbackRes.error && fallbackRes.data) {
+          rows = fallbackRes.data as any[];
+        } else {
+          logger.adapter('warn', 'Errore recupero sondaggi cloud', { error: error.message });
+          return [];
+        }
+      }
+      if (!rows) return [];
+
+      return rows.map((s: any) => {
         const votes = s.survey_votes || [];
         const optionsList = (s.survey_options || [])
           .sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
