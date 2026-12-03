@@ -55,6 +55,15 @@ import {
   buildProfileMilestones,
   InteractiveCompletionBar
 } from './ui/InteractiveCompletionBar';
+import { useConfirm } from '../context/ConfirmContext';
+import {
+  validateBirthDate,
+  validateEmail,
+  validatePhone,
+  isValidEmailInput,
+  isValidPhoneInput
+} from '../utils/formValidation';
+import { enqueueOfflineAction, isOfflineOrNetworkError } from '../utils/offlineQueue';
 
 interface StudentProfileModuleProps {
   bundle: StudentProfileBundle;
@@ -103,20 +112,6 @@ const STEPS: Array<{ id: ProfileModuleStep; shortTitle: string; title: string; s
   }
 ];
 
-function isValidPhoneInput(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  if (!/^[+\d\s().-]+$/.test(trimmed)) return false;
-  const digits = trimmed.replace(/\D/g, '');
-  return digits.length >= 6 && digits.length <= 16;
-}
-
-function isValidEmailInput(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
-}
-
 function cleanFirstNameValue(value?: string | null): string {
   return isPlaceholderFirstName(value) ? '' : (value || '').trim();
 }
@@ -138,9 +133,11 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   onCompleted,
   onNotify
 }) => {
+  const { confirmAction } = useConfirm();
   const [step, setStep] = useState<ProfileModuleStep>(initialStep);
   const [saving, setSaving] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string | null>>({});
 
   const bundleHasSavedIdentity = hasValidStudentIdentity(bundle.firstName, bundle.lastName);
 
@@ -274,15 +271,18 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
 
   const persistCurrentStep = async (targetStep: ProfileModuleStep): Promise<boolean> => {
     setStepError(null);
+    setFieldErrors({});
 
     if (targetStep === 1) {
       const cleanFirst = firstName.trim();
       const cleanLast = lastName.trim();
       if (!cleanFirst || isPlaceholderFirstName(cleanFirst)) {
+        setFieldErrors({ firstName: 'Inserisci il tuo nome per continuare.' });
         setStepError('Inserisci il tuo nome per continuare.');
         return false;
       }
       if (mandatory && (!cleanLast || isPlaceholderLastName(cleanLast))) {
+        setFieldErrors({ lastName: 'Inserisci anche il tuo cognome per continuare.' });
         setStepError('Inserisci anche il tuo cognome per continuare.');
         return false;
       }
@@ -310,49 +310,46 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
     }
 
     if (targetStep === 2) {
-      if (mandatory && !birthDate) {
-        setStepError('Inserisci la tua data di nascita per continuare.');
+      const bDateErr = validateBirthDate(birthDate, mandatory);
+      const bPlaceErr = mandatory && !birthPlace.trim() ? 'Inserisci il tuo luogo di nascita.' : null;
+      if (bDateErr || bPlaceErr) {
+        setFieldErrors({ birthDate: bDateErr, birthPlace: bPlaceErr });
+        setStepError(bDateErr || bPlaceErr || 'Controlla i dati anagrafici.');
         return false;
       }
-      if (birthDate) {
-        const todayStr = new Date().toISOString().split('T')[0];
-        if (birthDate > todayStr) {
-          setStepError('La data di nascita non può essere successiva a oggi.');
-          return false;
-        }
-      }
-      if (mandatory && !birthPlace.trim()) {
-        setStepError('Inserisci il tuo luogo di nascita per continuare.');
-        return false;
-      }
-      // Pass only anagrafica fields so phone & other fields are preserved non-destructively
-      await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
+      const detailsPatch = {
         birthDate: birthDate.trim(),
         birthPlace: birthPlace.trim(),
         residenceCity: residenceCity.trim()
-      });
-      emitProfileUpdatedEvent(bundle.userId);
-      await onRefreshProfile();
+      };
+      try {
+        await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, detailsPatch);
+        emitProfileUpdatedEvent(bundle.userId);
+        await onRefreshProfile();
+      } catch (err) {
+        if (isOfflineOrNetworkError(err)) {
+          enqueueOfflineAction('SAVE_STUDENT_DETAILS', 'Dati anagrafici profilo', {
+            userId: bundle.userId,
+            viewerUserId,
+            viewerRole,
+            details: detailsPatch
+          });
+          onNotify('Offline: dati anagrafici in coda per sincronizzazione');
+          return true;
+        }
+        throw err;
+      }
       return true;
     }
 
     if (targetStep === 3) {
       const cleanEmail = email.trim();
       const cleanPhone = phone.trim();
-      if (mandatory && !cleanEmail) {
-        setStepError('Inserisci un indirizzo email valido per continuare.');
-        return false;
-      }
-      if (cleanEmail && !isValidEmailInput(cleanEmail)) {
-        setStepError('L\'indirizzo email inserito non è valido.');
-        return false;
-      }
-      if (mandatory && (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 6)) {
-        setStepError('Inserisci un numero di telefono valido per continuare.');
-        return false;
-      }
-      if (cleanPhone && !isValidPhoneInput(cleanPhone)) {
-        setStepError('Inserisci un numero di telefono valido (es. +39 340 123 4567).');
+      const emailErr = validateEmail(cleanEmail, mandatory);
+      const phoneErr = validatePhone(cleanPhone, mandatory);
+      if (emailErr || phoneErr) {
+        setFieldErrors({ email: emailErr, phone: phoneErr });
+        setStepError(emailErr || phoneErr || 'Controlla i contatti inseriti.');
         return false;
       }
 
@@ -368,12 +365,25 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
         }
       }
 
-      // Pass only phone so anagrafica fields are preserved non-destructively
-      await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
-        phone: cleanPhone
-      });
-      emitProfileUpdatedEvent(bundle.userId);
-      await onRefreshProfile();
+      try {
+        await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
+          phone: cleanPhone
+        });
+        emitProfileUpdatedEvent(bundle.userId);
+        await onRefreshProfile();
+      } catch (err) {
+        if (isOfflineOrNetworkError(err)) {
+          enqueueOfflineAction('SAVE_STUDENT_DETAILS', 'Telefono studente', {
+            userId: bundle.userId,
+            viewerUserId,
+            viewerRole,
+            details: { phone: cleanPhone }
+          });
+          onNotify('Offline: numero di telefono salvato in coda');
+          return true;
+        }
+        throw err;
+      }
       return true;
     }
 
@@ -574,7 +584,13 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
   };
 
   const handleDeleteFamily = async (contactId: string) => {
-    if (!confirm('Rimuovere questo referente familiare?')) return;
+    const confirmed = await confirmAction({
+      title: 'Rimuovi referente familiare',
+      message: 'Vuoi rimuovere questo referente familiare dal profilo?',
+      confirmLabel: 'Rimuovi',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
     try {
       setSaving(true);
       await studentProfileAdapter.deleteFamilyContact(
@@ -827,18 +843,24 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
                       <InputField
                         label="Nome *"
                         value={firstName}
-                        onChange={(e) => setFirstName(e.target.value)}
+                        error={fieldErrors.firstName}
+                        onChange={(e) => {
+                          setFirstName(e.target.value);
+                          if (fieldErrors.firstName) setFieldErrors((p) => ({ ...p, firstName: null }));
+                        }}
                         placeholder="Es. Paolo"
                         autoComplete="given-name"
-                        required
                       />
                       <InputField
                         label={mandatory ? 'Cognome *' : 'Cognome'}
                         value={lastName}
-                        onChange={(e) => setLastName(e.target.value)}
+                        error={fieldErrors.lastName}
+                        onChange={(e) => {
+                          setLastName(e.target.value);
+                          if (fieldErrors.lastName) setFieldErrors((p) => ({ ...p, lastName: null }));
+                        }}
                         placeholder="Es. Cusimano"
                         autoComplete="family-name"
-                        required={mandatory}
                       />
                     </div>
                     {hasValidStudentIdentity(bundle.firstName, bundle.lastName) && (
@@ -892,17 +914,23 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
                     label={mandatory ? 'Data di nascita *' : 'Data di nascita'}
                     type="date"
                     value={birthDate}
-                    onChange={(e) => setBirthDate(e.target.value)}
+                    error={fieldErrors.birthDate}
+                    onChange={(e) => {
+                      setBirthDate(e.target.value);
+                      if (fieldErrors.birthDate) setFieldErrors((p) => ({ ...p, birthDate: null }));
+                    }}
                     autoComplete="bday"
-                    required={mandatory}
                   />
                   <InputField
                     label={mandatory ? 'Luogo di nascita *' : 'Luogo di nascita'}
                     type="text"
                     placeholder="Es. Pozzallo (RG)"
                     value={birthPlace}
-                    onChange={(e) => setBirthPlace(e.target.value)}
-                    required={mandatory}
+                    error={fieldErrors.birthPlace}
+                    onChange={(e) => {
+                      setBirthPlace(e.target.value);
+                      if (fieldErrors.birthPlace) setFieldErrors((p) => ({ ...p, birthPlace: null }));
+                    }}
                   />
                 </div>
                 <InputField
@@ -921,14 +949,17 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>*]:min-w-0">
                   <InputField
-                    label={mandatory ? 'Email dell\'account *' : 'Email dell\'account'}
+                    label={mandatory ? "Email dell'account *" : "Email dell'account"}
                     type="email"
                     inputMode="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    error={fieldErrors.email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: null }));
+                    }}
                     placeholder="Es. nome@studente.it"
                     autoComplete="email"
-                    required={mandatory}
                     hint="Inserisci o aggiorna il tuo indirizzo email di contatto."
                   />
                   <InputField
@@ -938,8 +969,11 @@ export const StudentProfileModule: React.FC<StudentProfileModuleProps> = ({
                     autoComplete="tel"
                     placeholder="+39 340 000 0000"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    required={mandatory}
+                    error={fieldErrors.phone}
+                    onChange={(e) => {
+                      setPhone(e.target.value);
+                      if (fieldErrors.phone) setFieldErrors((p) => ({ ...p, phone: null }));
+                    }}
                     hint="Visibile solo a te e all'Admin della tua classe."
                   />
                 </div>

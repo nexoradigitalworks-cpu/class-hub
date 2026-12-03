@@ -1,57 +1,79 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Bell, Plus, AlertTriangle, Trash2, Search, Edit3 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { noticesAdapter } from '../services/adapters';
 import { Notice } from '../types';
 import { CreateNoticeModal } from '../components/CreateNoticeModal';
+import { OFFLINE_SYNCED_EVENT } from '../utils/offlineQueue';
+import { ListSkeleton } from '../components/ui/Skeletons';
 import {
   Button,
   EmptyState,
   PageHeader,
   PageShell,
   SegmentedControl,
-  SurfaceCard,
-  ToastBanner
+  SurfaceCard
 } from '../components/ui/DesignSystem';
 
 export const NoticesPage: React.FC = () => {
-  const { profile, isController, isAdmin } = useAuth();
+  const { profile, currentClass, isController, isAdmin } = useAuth();
+  const { showToast } = useToast();
+  const { confirmAction } = useConfirm();
+  const targetClassId = profile?.activeClassId || profile?.classId || currentClass?.id || 'cls-dev-test';
+
   const [notices, setNotices] = useState<Notice[]>([]);
+  const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [noticeToEdit, setNoticeToEdit] = useState<Notice | null>(null);
   const [priorityFilter, setPriorityFilter] = useState<'ALL' | 'HIGH' | 'NORMAL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
-
-  const loadData = async () => {
-    if (!profile) return;
+  const loadData = useCallback(async () => {
+    if (!profile) {
+      setLoading(false);
+      return;
+    }
     try {
-      const list = await noticesAdapter.getNotices(
-        profile.classId || profile.activeClassId || 'cls-dev-test'
-      );
+      const list = await noticesAdapter.getNotices(targetClassId);
       setNotices(list);
     } catch {
       // Fallback
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [profile, targetClassId]);
 
   useEffect(() => {
+    setLoading(true);
     loadData();
-  }, [profile?.classId, profile?.activeClassId, profile?.uid]);
+  }, [loadData]);
+
+  useEffect(() => {
+    const handleSynced = () => {
+      void loadData();
+    };
+    window.addEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+    return () => window.removeEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+  }, [loadData]);
 
   const handleDelete = async (id: string) => {
     if (!isController && !isAdmin) return;
+    const confirmed = await confirmAction({
+      title: 'Elimina avviso',
+      message: 'Vuoi eliminare definitivamente questo avviso dalla bacheca?',
+      confirmLabel: 'Elimina',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+
     try {
       await noticesAdapter.deleteNotice(id);
       showToast('Avviso eliminato');
       await loadData();
     } catch (err: any) {
-      showToast(err.message || "Errore durante l'eliminazione");
+      showToast(err.message || "Errore durante l'eliminazione", 'error');
     }
   };
 
@@ -69,8 +91,6 @@ export const NoticesPage: React.FC = () => {
 
   return (
     <PageShell maxWidth="lg">
-      <ToastBanner message={toastMessage} icon={<Bell className="w-4 h-4 text-rose-400 shrink-0" />} />
-
       <PageHeader
         meta={`${notices.length} ${notices.length === 1 ? 'comunicato' : 'comunicati'}${urgentCount > 0 ? ` · ${urgentCount} urgenti` : ''}`}
         title="Avvisi & Circolari"
@@ -120,7 +140,9 @@ export const NoticesPage: React.FC = () => {
       </SurfaceCard>
 
       {/* Notices Feed */}
-      {filtered.length > 0 ? (
+      {loading ? (
+        <ListSkeleton rows={3} />
+      ) : filtered.length > 0 ? (
         <div className="space-y-4">
           {filtered.map((notice) => {
             const isHigh = notice.priority === 'HIGH';
@@ -135,7 +157,6 @@ export const NoticesPage: React.FC = () => {
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
-                  {/* Quiet 1-line unboxed metadata */}
                   <div className="flex items-center gap-2 text-xs flex-wrap">
                     {isHigh ? (
                       <span className="inline-flex items-center gap-1 font-semibold text-rose-700">

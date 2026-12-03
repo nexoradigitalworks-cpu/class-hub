@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Search, Users, ShieldCheck, ArrowLeft, ChevronRight, Lock, BellRing, CheckCircle2
+  Search, Users, ShieldCheck, ArrowLeft, ChevronRight, Lock, BellRing, CheckCircle2, Download
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { StudentDirectoryEntry, StudentProfileBundle } from '../types';
 import { studentProfileAdapter } from '../services/adapters';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
@@ -13,15 +14,17 @@ import {
 import { ROLE_LABELS } from '../utils/theme';
 import { AvatarIcon } from '../components/AvatarIcon';
 import { StudentProfileSections } from '../components/StudentProfileSections';
+import { StudentExportConfig, StudentExportModal } from '../components/StudentExportModal';
+import { exportStudentsData } from '../utils/studentExport';
+import { OFFLINE_SYNCED_EVENT } from '../utils/offlineQueue';
+import { ListSkeleton, ProfileSkeleton } from '../components/ui/Skeletons';
 import {
   Button,
   EmptyState,
-  LoadingState,
   PageHeader,
   PageShell,
   SegmentedControl,
-  SurfaceCard,
-  ToastBanner
+  SurfaceCard
 } from '../components/ui/DesignSystem';
 
 type CompletionFilter = 'ALL' | 'INCOMPLETE' | 'COMPLETE';
@@ -34,7 +37,8 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
   onProfilesSeen
 }) => {
   const { profile, currentClass, isAdmin, effectiveRole } = useAuth();
-  const activeClassId = profile?.activeClassId || profile?.classId || '';
+  const { showToast } = useToast();
+  const activeClassId = profile?.activeClassId || profile?.classId || currentClass?.id || '';
 
   const [directory, setDirectory] = useState<StudentDirectoryEntry[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -44,13 +48,9 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [selectedBundle, setSelectedBundle] = useState<StudentProfileBundle | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
   const [seenTick, setSeenTick] = useState(0);
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3200);
-  };
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const loadDirectory = useCallback(async (silent = false) => {
     if (!isAdmin || !activeClassId) {
@@ -63,11 +63,11 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
       list.sort((a, b) => a.fullName.localeCompare(b.fullName, 'it'));
       setDirectory(list);
     } catch (err: any) {
-      showToast(err?.message || 'Impossibile caricare l\'elenco studenti.');
+      showToast(err?.message || "Impossibile caricare l'elenco studenti.", 'error');
     } finally {
       if (!silent) setLoadingList(false);
     }
-  }, [isAdmin, activeClassId, effectiveRole]);
+  }, [isAdmin, activeClassId, effectiveRole, showToast]);
 
   useEffect(() => {
     loadDirectory();
@@ -78,7 +78,7 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
     if (!isAdmin || !activeClassId) return;
 
     const handleProfileSync = () => {
-      loadDirectory(true);
+      void loadDirectory(true);
       setSeenTick((t) => t + 1);
     };
 
@@ -89,6 +89,7 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
     window.addEventListener('classhub-profile-updated', handleProfileSync);
     window.addEventListener('classhub-profile-completed', handleProfileSync);
     window.addEventListener('classhub-admin-profiles-seen', handleSeenChanged);
+    window.addEventListener(OFFLINE_SYNCED_EVENT, handleProfileSync);
 
     let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
     if (isSupabaseConfigured && supabase) {
@@ -116,6 +117,7 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
       window.removeEventListener('classhub-profile-updated', handleProfileSync);
       window.removeEventListener('classhub-profile-completed', handleProfileSync);
       window.removeEventListener('classhub-admin-profiles-seen', handleSeenChanged);
+      window.removeEventListener(OFFLINE_SYNCED_EVENT, handleProfileSync);
       if (channel && supabase) {
         supabase.removeChannel(channel);
       }
@@ -136,12 +138,12 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
         );
         setSelectedBundle(data);
       } catch (err: any) {
-        showToast(err?.message || 'Impossibile aprire il profilo selezionato.');
+        showToast(err?.message || 'Impossibile aprire il profilo selezionato.', 'error');
       } finally {
         setLoadingDetail(false);
       }
     },
-    [profile?.uid, isAdmin, effectiveRole, activeClassId, currentClass?.name, profile?.className]
+    [profile?.uid, isAdmin, effectiveRole, activeClassId, currentClass?.name, profile?.className, showToast]
   );
 
   useEffect(() => {
@@ -226,12 +228,21 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
 
   return (
     <PageShell maxWidth="xl">
-      <ToastBanner message={toast} />
-
       <PageHeader
         meta={`${currentClass?.name || 'Classe'} · Solo Admin · ${completeCount}/${directory.length} ricevuti`}
         title={`Studenti (${directory.length})`}
         subtitle="Elenco alfabetico della classe alimentato automaticamente dai moduli compilati dagli studenti, con referenti familiari e note riservate."
+        actions={
+          <Button
+            variant="secondary"
+            size="md"
+            icon={<Download className="w-4 h-4" />}
+            disabled={loadingList || directory.length === 0}
+            onClick={() => setShowExportModal(true)}
+          >
+            Esporta studenti
+          </Button>
+        }
       />
 
       {/* Newly Arrived Student Profiles Notification Banner */}
@@ -315,7 +326,7 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
           </SurfaceCard>
 
           {loadingList ? (
-            <LoadingState label="Caricamento studenti..." />
+            <ListSkeleton rows={5} />
           ) : groupedByLetter.length === 0 ? (
             <EmptyState
               icon={<Users className="w-5 h-5" />}
@@ -430,7 +441,7 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
               </div>
 
               {loadingDetail || !selectedBundle || !profile ? (
-                <LoadingState label="Apertura scheda studente..." />
+                <ProfileSkeleton />
               ) : (
                 <StudentProfileSections
                   bundle={selectedBundle}
@@ -443,14 +454,69 @@ export const AdminStudentsPage: React.FC<AdminStudentsPageProps> = ({
                       loadDirectory(true)
                     ]);
                   }}
-                  onNotify={showToast}
+                  onNotify={(msg) => showToast(msg)}
                 />
               )}
             </div>
           )}
         </div>
       </div>
+
+      <StudentExportModal
+        isOpen={showExportModal}
+        mode="class"
+        className={currentClass?.name || profile?.className}
+        totalCount={directory.length}
+        completeCount={completeCount}
+        incompleteCount={incompleteCount}
+        filteredCount={filteredStudents.length}
+        hasActiveFilter={Boolean(searchQuery.trim() || completionFilter !== 'ALL')}
+        defaultIncludeSensitive={false}
+        exporting={exporting}
+        onClose={() => setShowExportModal(false)}
+        onExport={async (config: StudentExportConfig) => {
+          if (!activeClassId) return;
+          try {
+            setExporting(true);
+            const allBundles = await studentProfileAdapter.getClassStudentProfilesExport(
+              activeClassId,
+              effectiveRole,
+              config.includeSensitive,
+              currentClass?.name || profile?.className
+            );
+
+            let toExport = allBundles;
+            if (config.scope === 'COMPLETE') {
+              toExport = allBundles.filter((s) => s.completion.percentage === 100);
+            } else if (config.scope === 'INCOMPLETE') {
+              toExport = allBundles.filter((s) => s.completion.percentage < 100);
+            } else if (config.scope === 'FILTERED') {
+              const filteredIds = new Set(filteredStudents.map((s) => s.userId));
+              toExport = allBundles.filter((s) => filteredIds.has(s.userId));
+            }
+
+            if (toExport.length === 0) {
+              showToast('Nessuno studente da esportare per la selezione scelta.', 'info');
+              return;
+            }
+
+            const fileName = exportStudentsData(config.format, {
+              students: toExport,
+              className: currentClass?.name || profile?.className,
+              includeFamily: config.includeFamily,
+              includeSensitive: config.includeSensitive
+            });
+            setShowExportModal(false);
+            showToast(
+              `Esportati ${toExport.length} ${toExport.length === 1 ? 'studente' : 'studenti'} (${fileName})`
+            );
+          } catch (err: any) {
+            showToast(err?.message || "Errore durante l'esportazione degli studenti.", 'error');
+          } finally {
+            setExporting(false);
+          }
+        }}
+      />
     </PageShell>
   );
 };
-

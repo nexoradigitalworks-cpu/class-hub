@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   BookOpen,
   Plus,
@@ -6,70 +6,89 @@ import {
   Trash2,
   Filter,
   Download,
-  Image as ImageIcon,
   Search,
   Eye,
   X,
   HardDrive,
   ExternalLink
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { materialsAdapter } from '../services/adapters';
 import { MaterialItem } from '../types';
 import { CreateMaterialModal } from '../components/CreateMaterialModal';
 import { FormSelect } from '../components/ui/FormSelect';
 import { SelectOption } from '../components/ui/CustomSelect';
 import { SUBJECT_OPTIONS } from '../utils/dropdownPresets';
+import { OFFLINE_SYNCED_EVENT } from '../utils/offlineQueue';
+import { ModalPortal } from '../components/ui/ModalPortal';
+import { CardGridSkeleton } from '../components/ui/Skeletons';
 import {
   Button,
   EmptyState,
   PageHeader,
   PageShell,
-  SurfaceCard,
-  ToastBanner
+  SurfaceCard
 } from '../components/ui/DesignSystem';
 
 export const MaterialsPage: React.FC = () => {
-  const { profile, isController, isAdmin } = useAuth();
+  const { profile, currentClass, isController, isAdmin } = useAuth();
+  const { showToast } = useToast();
+  const { confirmAction } = useConfirm();
+  const targetClassId = profile?.activeClassId || profile?.classId || currentClass?.id || 'cls-dev-test';
+
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [selectedSubject, setSelectedSubject] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [previewMaterial, setPreviewMaterial] = useState<MaterialItem | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
-
-  const loadData = async () => {
-    if (!profile) return;
+  const loadData = useCallback(async () => {
+    if (!profile) {
+      setLoading(false);
+      return;
+    }
     try {
-      const list = await materialsAdapter.getMaterials(
-        profile.classId || profile.activeClassId || 'cls-dev-test'
-      );
+      const list = await materialsAdapter.getMaterials(targetClassId);
       setMaterials(list);
     } catch {
       // Fallback
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [profile, targetClassId]);
 
   useEffect(() => {
+    setLoading(true);
     loadData();
-  }, [profile?.classId, profile?.activeClassId, profile?.uid]);
+  }, [loadData]);
+
+  useEffect(() => {
+    const handleSynced = () => {
+      void loadData();
+    };
+    window.addEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+    return () => window.removeEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+  }, [loadData]);
 
   const handleDelete = async (id: string) => {
     if (!isController && !isAdmin) return;
-    if (confirm('Rimuovere questo materiale?')) {
-      try {
-        await materialsAdapter.deleteMaterial(id, profile?.classId || undefined);
-        showToast('Materiale eliminato');
-        await loadData();
-      } catch (err: any) {
-        showToast(err.message || "Errore durante l'eliminazione");
-      }
+    const confirmed = await confirmAction({
+      title: 'Elimina materiale',
+      message: 'Rimuovere definitivamente questo materiale dalla classe?',
+      confirmLabel: 'Elimina',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+
+    try {
+      await materialsAdapter.deleteMaterial(id, targetClassId || undefined);
+      showToast('Materiale eliminato');
+      await loadData();
+    } catch (err: any) {
+      showToast(err.message || "Errore durante l'eliminazione", 'error');
     }
   };
 
@@ -104,22 +123,64 @@ export const MaterialsPage: React.FC = () => {
     return matchesSubject && matchesSearch;
   });
 
-  const handleDownload = (material: MaterialItem) => {
+  const handleDownload = async (material: MaterialItem) => {
+    const source = material.fileData || (material.fileType !== 'LINK' ? material.url : undefined);
+    if (!source) return;
+    const fileName =
+      material.fileName || `${material.title}.${(material.fileType || 'pdf').toLowerCase()}`;
+
     if (material.fileData) {
       const a = document.createElement('a');
       a.href = material.fileData;
-      a.download = material.fileName || `${material.title}.${material.fileType.toLowerCase()}`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       showToast('Download avviato!');
+      return;
+    }
+
+    // Cloud signed URL: fetch blob to trigger direct download cleanly
+    try {
+      const resp = await fetch(source);
+      if (!resp.ok) throw new Error('fetch failed');
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(objUrl);
+      showToast('Download avviato!');
+    } catch {
+      const a = document.createElement('a');
+      a.href = source;
+      a.download = fileName;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast('Apertura file avviata!');
     }
   };
 
+  const previewSource = previewMaterial
+    ? previewMaterial.fileData || previewMaterial.url || ''
+    : '';
+  const previewIsImage = previewMaterial
+    ? previewMaterial.fileType === 'PNG' ||
+      /\.(png|jpe?g|webp|gif)(\?|$)/i.test(previewMaterial.fileName || previewSource)
+    : false;
+  const previewIsPdf = previewMaterial
+    ? previewMaterial.fileType === 'PDF' ||
+      /\.pdf(\?|$)/i.test(previewMaterial.fileName || previewSource)
+    : false;
+
   return (
     <PageShell maxWidth="xl">
-      <ToastBanner message={toastMessage} icon={<BookOpen className="w-4 h-4 text-cyan-400 shrink-0" />} />
-
       <PageHeader
         meta={`${materials.length} ${materials.length === 1 ? 'documento' : 'documenti'}`}
         title="Dispense & Materiali"
@@ -169,12 +230,13 @@ export const MaterialsPage: React.FC = () => {
       </SurfaceCard>
 
       {/* Materials Grid */}
-      {filtered.length > 0 ? (
+      {loading ? (
+        <CardGridSkeleton cards={6} />
+      ) : filtered.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filtered.map((item) => {
-            const hasLocalFile = Boolean(item.fileData);
-            const isPdf = item.fileType === 'PDF';
-            const isImage = item.fileType === 'PNG';
+            const fileSource = item.fileData || (item.fileType !== 'LINK' ? item.url : undefined);
+            const hasPreviewableFile = Boolean(fileSource);
 
             return (
               <div
@@ -182,7 +244,6 @@ export const MaterialsPage: React.FC = () => {
                 className="p-5 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition flex flex-col justify-between space-y-4"
               >
                 <div className="space-y-3">
-                  {/* Unboxed 1-line metadata */}
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5 font-semibold text-cyan-700 min-w-0">
                       <span className="w-2 h-2 rounded-full bg-cyan-600 shrink-0" />
@@ -235,7 +296,7 @@ export const MaterialsPage: React.FC = () => {
                   </span>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {hasLocalFile && (
+                    {hasPreviewableFile && (
                       <button
                         type="button"
                         onClick={() => setPreviewMaterial(item)}
@@ -247,7 +308,7 @@ export const MaterialsPage: React.FC = () => {
                       </button>
                     )}
 
-                    {hasLocalFile ? (
+                    {hasPreviewableFile ? (
                       <button
                         type="button"
                         onClick={() => handleDownload(item)}
@@ -311,29 +372,28 @@ export const MaterialsPage: React.FC = () => {
         />
       )}
 
-      {/* Preview Modal */}
-      <AnimatePresence>
+      {/* Consultative File Preview Modal (Portaled to escape Framer Motion transform context) */}
+      <ModalPortal
+        isOpen={Boolean(previewMaterial)}
+        onClose={() => setPreviewMaterial(null)}
+        maxWidthClass="max-w-4xl"
+        backdropClassName="bg-slate-900/60 backdrop-blur-sm"
+      >
         {previewMaterial && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={{ duration: 0.16 }}
-              className="bg-white rounded-2xl max-w-4xl w-full h-[85vh] shadow-2xl flex flex-col overflow-hidden border border-slate-200"
-            >
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/50 gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[11px] font-semibold text-cyan-700 uppercase shrink-0">
-                    {previewMaterial.fileType}
-                  </span>
-                  <span className="text-slate-300 shrink-0">·</span>
-                  <h3 className="font-bold text-slate-900 text-sm sm:text-base truncate">
-                    {previewMaterial.title}
-                  </h3>
-                </div>
+          <div className="bg-white rounded-2xl w-full h-[85vh] shadow-2xl flex flex-col overflow-hidden border border-slate-200">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/50 gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[11px] font-semibold text-cyan-700 uppercase shrink-0">
+                  {previewMaterial.fileType}
+                </span>
+                <span className="text-slate-300 shrink-0">·</span>
+                <h3 className="font-bold text-slate-900 text-sm sm:text-base truncate">
+                  {previewMaterial.title}
+                </h3>
+              </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
+                {previewSource && previewMaterial.fileType !== 'LINK' && (
                   <Button
                     variant="primary"
                     size="sm"
@@ -343,51 +403,66 @@ export const MaterialsPage: React.FC = () => {
                   >
                     <span className="hidden sm:inline">Scarica</span>
                   </Button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewMaterial(null)}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition cursor-pointer"
+                )}
+                {previewMaterial.url && (
+                  <a
+                    href={previewMaterial.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
+                    title="Apri in nuova scheda"
                   >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Esterno</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewMaterial(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
+            </div>
 
-              <div className="flex-1 bg-slate-100 overflow-auto p-4 flex items-center justify-center">
-                {previewMaterial.fileType === 'PNG' && previewMaterial.fileData ? (
-                  <img
-                    src={previewMaterial.fileData}
-                    alt={previewMaterial.title}
-                    className="max-w-full max-h-full object-contain rounded-xl shadow-md bg-white"
-                  />
-                ) : previewMaterial.fileType === 'PDF' && previewMaterial.fileData ? (
-                  <iframe
-                    src={previewMaterial.fileData}
-                    title={previewMaterial.title}
-                    className="w-full h-full rounded-xl border border-slate-200 bg-white"
-                  />
-                ) : (
-                  <div className="text-center p-6 bg-white rounded-2xl shadow-sm space-y-2">
-                    <FileText className="w-10 h-10 text-slate-400 mx-auto" />
-                    <p className="text-sm font-bold text-slate-700">{previewMaterial.title}</p>
-                    <p className="text-xs text-slate-400">
-                      Anteprima non disponibile inline per questo formato.
-                    </p>
+            <div className="flex-1 bg-slate-100 overflow-auto p-4 flex items-center justify-center">
+              {previewIsImage && previewSource ? (
+                <img
+                  src={previewSource}
+                  alt={previewMaterial.title}
+                  className="max-w-full max-h-full object-contain rounded-xl shadow-md bg-white"
+                />
+              ) : previewIsPdf && previewSource ? (
+                <iframe
+                  src={previewSource}
+                  title={previewMaterial.title}
+                  className="w-full h-full rounded-xl border border-slate-200 bg-white"
+                />
+              ) : (
+                <div className="text-center p-6 bg-white rounded-2xl shadow-sm space-y-3 max-w-sm">
+                  <FileText className="w-10 h-10 text-slate-400 mx-auto" />
+                  <p className="text-sm font-bold text-slate-700">{previewMaterial.title}</p>
+                  <p className="text-xs text-slate-500">
+                    Anteprima inline non supportata direttamente per questo formato.
+                  </p>
+                  {previewSource && (
                     <Button
                       variant="primary"
                       size="sm"
-                      className="!bg-cyan-600 hover:!bg-cyan-700 mt-2"
+                      className="!bg-cyan-600 hover:!bg-cyan-700"
+                      icon={<Download className="w-3.5 h-3.5" />}
                       onClick={() => handleDownload(previewMaterial)}
                     >
                       Scarica File
                     </Button>
-                  </div>
-                )}
-              </div>
-            </motion.div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
-      </AnimatePresence>
+      </ModalPortal>
 
       <CreateMaterialModal
         isOpen={isModalOpen}

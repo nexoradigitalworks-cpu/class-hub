@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { surveysAdapter } from '../services/adapters';
 import { X, Vote, Plus, Trash2, AlertCircle, Loader2 } from 'lucide-react';
+import { ModalPortal } from './ui/ModalPortal';
+import { validateRequired } from '../utils/formValidation';
+import { enqueueOfflineAction, isOfflineOrNetworkError } from '../utils/offlineQueue';
 
 interface Props {
   isOpen: boolean;
@@ -11,14 +15,25 @@ interface Props {
 
 export const CreateSurveyModal: React.FC<Props> = ({ isOpen, onClose, onCreated }) => {
   const { profile, activeClassId, currentClass } = useAuth();
+  const { showToast } = useToast();
   const [title, setTitle] = useState('');
   const [question, setQuestion] = useState('');
   const [deadline, setDeadline] = useState('');
   const [options, setOptions] = useState<string[]>(['Opzione 1', 'Opzione 2', 'Opzione 3']);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ title?: string | null; question?: string | null; options?: string | null }>({});
   const [submitting, setSubmitting] = useState(false);
 
-  if (!isOpen || !profile) return null;
+  useEffect(() => {
+    if (isOpen) {
+      setTitle('');
+      setQuestion('');
+      setDeadline('');
+      setOptions(['Opzione 1', 'Opzione 2', 'Opzione 3']);
+      setError(null);
+      setFieldErrors({});
+    }
+  }, [isOpen]);
 
   const handleAddOption = () => {
     if (options.length < 6) {
@@ -36,16 +51,16 @@ export const CreateSurveyModal: React.FC<Props> = ({ isOpen, onClose, onCreated 
     const updated = [...options];
     updated[index] = val;
     setOptions(updated);
+    if (fieldErrors.options) setFieldErrors((p) => ({ ...p, options: null }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!profile) return;
     setError(null);
-    if (!title.trim() || !question.trim()) {
-      setError('Inserisci titolo e domanda per il sondaggio.');
-      return;
-    }
 
+    const titleErr = validateRequired(title, 'il titolo del sondaggio');
+    const questionErr = validateRequired(question, 'la domanda per la classe');
     const validOptions = options
       .map((o) => o.trim())
       .filter(Boolean)
@@ -55,45 +70,47 @@ export const CreateSurveyModal: React.FC<Props> = ({ isOpen, onClose, onCreated 
         votesCount: 0,
         votedUserIds: []
       }));
+    const optionsErr = validOptions.length < 2 ? 'Inserisci almeno 2 opzioni valide.' : null;
 
-    if (validOptions.length < 2) {
-      setError('Inserisci almeno 2 opzioni valide.');
+    if (titleErr || questionErr || optionsErr) {
+      setFieldErrors({ title: titleErr, question: questionErr, options: optionsErr });
       return;
     }
 
     const targetClassId =
       activeClassId || profile.classId || profile.activeClassId || currentClass?.id || 'cls-dev-test';
 
+    const payload = {
+      title: title.trim(),
+      question: question.trim(),
+      options: validOptions,
+      status: 'OPEN' as const,
+      deadline: deadline || undefined,
+      authorName: `${profile.firstName} ${profile.lastName}`,
+      classId: targetClassId
+    };
+
     try {
       setSubmitting(true);
-      await surveysAdapter.addSurvey(
-        {
-          title: title.trim(),
-          question: question.trim(),
-          options: validOptions,
-          status: 'OPEN',
-          deadline: deadline || undefined,
-          authorName: `${profile.firstName} ${profile.lastName}`,
-          classId: targetClassId
-        },
-        profile.uid
-      );
+      await surveysAdapter.addSurvey(payload, profile.uid);
 
-      setTitle('');
-      setQuestion('');
-      setDeadline('');
-      setOptions(['Opzione 1', 'Opzione 2', 'Opzione 3']);
       onCreated?.();
       onClose();
     } catch (err: any) {
-      setError(err.message || 'Errore nella creazione del sondaggio.');
+      if (isOfflineOrNetworkError(err)) {
+        enqueueOfflineAction('ADD_SURVEY', `Sondaggio "${payload.title}"`, { survey: payload, userId: profile.uid });
+        showToast('Offline: sondaggio in coda, verrà pubblicato appena torna la connessione.', 'info');
+        onClose();
+        return;
+      }
+      setError(err?.message || 'Errore nella creazione del sondaggio.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <ModalPortal isOpen={isOpen && Boolean(profile)} onClose={onClose}>
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200/90 max-h-[92vh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <div>
@@ -109,6 +126,7 @@ export const CreateSurveyModal: React.FC<Props> = ({ isOpen, onClose, onCreated 
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+            aria-label="Chiudi"
           >
             <X className="w-5 h-5" />
           </button>
@@ -121,19 +139,31 @@ export const CreateSurveyModal: React.FC<Props> = ({ isOpen, onClose, onCreated 
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 pt-4">
           <div className="w-full min-w-0">
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Titolo del Sondaggio *
             </label>
             <input
               type="text"
-              required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (fieldErrors.title) setFieldErrors((p) => ({ ...p, title: null }));
+              }}
+              className={`block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
+                fieldErrors.title
+                  ? 'border-rose-400 focus:ring-rose-500/15 focus:border-rose-500'
+                  : 'border-slate-200 focus:ring-blue-500/15 focus:border-blue-500'
+              }`}
               placeholder="Es. Scelta destinazione gita di classe"
             />
+            {fieldErrors.title && (
+              <p className="text-[11px] font-medium text-rose-600 mt-1 flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{fieldErrors.title}</span>
+              </p>
+            )}
           </div>
 
           <div className="w-full min-w-0">
@@ -142,12 +172,24 @@ export const CreateSurveyModal: React.FC<Props> = ({ isOpen, onClose, onCreated 
             </label>
             <input
               type="text"
-              required
               value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
+              onChange={(e) => {
+                setQuestion(e.target.value);
+                if (fieldErrors.question) setFieldErrors((p) => ({ ...p, question: null }));
+              }}
+              className={`block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
+                fieldErrors.question
+                  ? 'border-rose-400 focus:ring-rose-500/15 focus:border-rose-500'
+                  : 'border-slate-200 focus:ring-blue-500/15 focus:border-blue-500'
+              }`}
               placeholder="Es. Quale città preferite visitare a marzo?"
             />
+            {fieldErrors.question && (
+              <p className="text-[11px] font-medium text-rose-600 mt-1 flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{fieldErrors.question}</span>
+              </p>
+            )}
           </div>
 
           <div className="w-full min-w-0">
@@ -182,7 +224,6 @@ export const CreateSurveyModal: React.FC<Props> = ({ isOpen, onClose, onCreated 
                 <div key={i} className="flex items-center gap-2 min-w-0">
                   <input
                     type="text"
-                    required
                     value={opt}
                     onChange={(e) => handleOptionChange(i, e.target.value)}
                     className="flex-1 min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
@@ -201,6 +242,12 @@ export const CreateSurveyModal: React.FC<Props> = ({ isOpen, onClose, onCreated 
                 </div>
               ))}
             </div>
+            {fieldErrors.options && (
+              <p className="text-[11px] font-medium text-rose-600 flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{fieldErrors.options}</span>
+              </p>
+            )}
           </div>
 
           <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
@@ -223,6 +270,6 @@ export const CreateSurveyModal: React.FC<Props> = ({ isOpen, onClose, onCreated 
           </div>
         </form>
       </div>
-    </div>
+    </ModalPortal>
   );
 };

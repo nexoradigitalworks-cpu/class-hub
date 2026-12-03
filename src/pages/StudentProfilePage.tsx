@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Calendar, Download, Edit3, ShieldCheck, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { StudentProfileBundle } from '../types';
 import {
   eventsAdapter,
@@ -13,17 +14,17 @@ import {
   markProfileLocallyCompleted,
   ProfileModuleStep
 } from '../utils/profileCompletion';
+import { OFFLINE_SYNCED_EVENT } from '../utils/offlineQueue';
 import { StudentProfileSections } from '../components/StudentProfileSections';
 import { StudentProfileModule } from '../components/StudentProfileModule';
+import { ProfileSkeleton } from '../components/ui/Skeletons';
 import {
   Button,
   EmptyState,
   InlineAlert,
-  LoadingState,
   PageHeader,
   PageShell,
-  SurfaceCard,
-  ToastBanner
+  SurfaceCard
 } from '../components/ui/DesignSystem';
 
 interface StudentProfilePageProps {
@@ -45,21 +46,16 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
     effectiveRole,
     refreshUserProfile
   } = useAuth();
+  const { showToast } = useToast();
 
   const [bundle, setBundle] = useState<StudentProfileBundle | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [exportingIcs, setExportingIcs] = useState(false);
 
   const [isModuleOpen, setIsModuleOpen] = useState(false);
   const [moduleInitialStep, setModuleInitialStep] = useState<ProfileModuleStep>(1);
   const [justCompletedBanner, setJustCompletedBanner] = useState(false);
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3200);
-  };
 
   const loadProfile = useCallback(async () => {
     if (!profile?.uid) return;
@@ -100,13 +96,15 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
 
   useEffect(() => {
     const handleSync = () => {
-      loadProfile();
+      void loadProfile();
     };
     window.addEventListener('classhub-profile-updated', handleSync);
     window.addEventListener('classhub-profile-completed', handleSync);
+    window.addEventListener(OFFLINE_SYNCED_EVENT, handleSync);
     return () => {
       window.removeEventListener('classhub-profile-updated', handleSync);
       window.removeEventListener('classhub-profile-completed', handleSync);
+      window.removeEventListener(OFFLINE_SYNCED_EVENT, handleSync);
     };
   }, [loadProfile]);
 
@@ -147,7 +145,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
       });
       showToast('File .ics scaricato per Apple Calendar');
     } catch {
-      showToast('Errore durante l\'esportazione del calendario.');
+      showToast("Errore durante l'esportazione del calendario.", 'error');
     } finally {
       setExportingIcs(false);
     }
@@ -163,15 +161,13 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
 
   return (
     <PageShell maxWidth="lg">
-      <ToastBanner message={toast} />
-
       <PageHeader
         meta={currentClass?.name || profile?.className || 'ClassHub'}
         title={isModuleOpen ? 'Modulo Profilo Studente' : 'Il mio Profilo'}
         subtitle={
           isModuleOpen
             ? 'Compila o aggiorna le sezioni passo dopo passo. Ogni passaggio viene salvato nel tuo profilo.'
-            : 'I tuoi dati personali, i referenti familiari e le informazioni riservate visibili solo a te e all\'Admin della classe.'
+            : "I tuoi dati personali, i referenti familiari e le informazioni riservate visibili solo a te e all'Admin della classe."
         }
         actions={
           !isModuleOpen && bundle ? (
@@ -194,7 +190,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
       />
 
       {loading ? (
-        <LoadingState label="Caricamento profilo studente..." />
+        <ProfileSkeleton />
       ) : error || !bundle || !profile ? (
         <EmptyState
           icon={<ShieldCheck className="w-5 h-5" />}
@@ -224,9 +220,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
             await onProfileSynced?.();
             setIsModuleOpen(false);
             setJustCompletedBanner(true);
-            showToast('Profilo completato e inviato all\'Admin');
+            showToast("Profilo completato e inviato all'Admin");
           }}
-          onNotify={showToast}
+          onNotify={(msg) => showToast(msg)}
         />
       ) : (
         <>
@@ -247,7 +243,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
             onIdentitySaved={handleAuthContextSync}
             onEmailSaved={handleAuthContextSync}
             onOpenModuleAtStep={(step) => openModuleAt(step)}
-            onNotify={showToast}
+            onNotify={(msg) => showToast(msg)}
           />
 
           {/* Apple Calendar Compatibility Card */}

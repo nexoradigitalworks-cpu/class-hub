@@ -28,6 +28,7 @@ export type NavigationTab =
 interface SidebarProps {
   currentTab: NavigationTab;
   onSelectTab: (tab: NavigationTab) => void;
+  onActionCloseDrawer?: () => void;
   counts?: {
     interrogationsCount?: number;
     noticesCount?: number;
@@ -44,7 +45,7 @@ interface NavItemConfig {
   highlight?: boolean;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, counts }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, onActionCloseDrawer, counts }) => {
   const { profile, currentClass, userMemberships, switchActiveClass, isAdmin, logout } = useAuth();
   const [classDropdownOpen, setClassDropdownOpen] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -267,6 +268,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, count
                   type="button"
                   onClick={() => {
                     setClassDropdownOpen(false);
+                    onActionCloseDrawer?.();
                     setIsJoinModalOpen(true);
                   }}
                   className="w-full p-2 rounded-xl text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition cursor-pointer"
@@ -279,6 +281,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, count
                   type="button"
                   onClick={() => {
                     setClassDropdownOpen(false);
+                    onActionCloseDrawer?.();
                     setIsCreateModalOpen(true);
                   }}
                   className="w-full p-2 rounded-xl text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition cursor-pointer"
@@ -332,6 +335,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, count
           <button
             type="button"
             onClick={() => {
+              onActionCloseDrawer?.();
               window.history.pushState({}, '', '/privacy');
               window.dispatchEvent(new PopStateEvent('popstate'));
             }}
@@ -343,6 +347,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, count
           <button
             type="button"
             onClick={() => {
+              onActionCloseDrawer?.();
               window.history.pushState({}, '', '/terms');
               window.dispatchEvent(new PopStateEvent('popstate'));
             }}

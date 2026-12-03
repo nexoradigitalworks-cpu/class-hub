@@ -1,49 +1,67 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { Vote, Plus, Trash2, Lock, Unlock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { surveysAdapter } from '../services/adapters';
 import { Survey } from '../types';
 import { CreateSurveyModal } from '../components/CreateSurveyModal';
 import {
+  enqueueOfflineAction,
+  isOfflineOrNetworkError,
+  OFFLINE_SYNCED_EVENT
+} from '../utils/offlineQueue';
+import { CardGridSkeleton } from '../components/ui/Skeletons';
+import {
   Button,
   EmptyState,
   PageHeader,
-  PageShell,
-  ToastBanner
+  PageShell
 } from '../components/ui/DesignSystem';
 
 export const SurveysPage: React.FC = () => {
-  const { profile, isController, isAdmin } = useAuth();
+  const { profile, currentClass, isController, isAdmin } = useAuth();
+  const { showToast } = useToast();
+  const { confirmAction } = useConfirm();
+  const targetClassId = profile?.activeClassId || profile?.classId || currentClass?.id || 'cls-dev-test';
+
   const [surveys, setSurveys] = useState<Survey[]>([]);
+  const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
-
-  const loadData = async () => {
-    if (!profile) return;
+  const loadData = useCallback(async () => {
+    if (!profile) {
+      setLoading(false);
+      return;
+    }
     try {
-      const list = await surveysAdapter.getSurveys(
-        profile.classId || profile.activeClassId || 'cls-dev-test',
-        profile.uid
-      );
+      const list = await surveysAdapter.getSurveys(targetClassId, profile.uid);
       setSurveys(list);
     } catch {
       // Fallback
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [profile, targetClassId]);
 
   useEffect(() => {
+    setLoading(true);
     loadData();
-  }, [profile?.classId, profile?.activeClassId, profile?.uid]);
+  }, [loadData]);
+
+  useEffect(() => {
+    const handleSynced = () => {
+      void loadData();
+    };
+    window.addEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+    return () => window.removeEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+  }, [loadData]);
 
   const handleVote = async (surveyId: string, optionId: string) => {
     if (!profile) return;
     const previousSurveys = surveys;
+    const targetSurvey = surveys.find((s) => s.id === surveyId);
 
     setSurveys((prev) =>
       prev.map((s) => {
@@ -81,8 +99,17 @@ export const SurveysPage: React.FC = () => {
       showToast('Voto registrato con successo!');
       await loadData();
     } catch (err: any) {
+      if (isOfflineOrNetworkError(err)) {
+        enqueueOfflineAction(
+          'VOTE_SURVEY',
+          `Voto "${targetSurvey?.title || 'Sondaggio'}"`,
+          { surveyId, optionId, userId: profile.uid }
+        );
+        showToast('Offline: voto salvato in coda, verrà inviato al ripristino della rete.', 'info');
+        return;
+      }
       setSurveys(previousSurveys);
-      showToast(err.message || 'Errore nella registrazione del voto');
+      showToast(err.message || 'Errore nella registrazione del voto', 'error');
     }
   };
 
@@ -99,18 +126,26 @@ export const SurveysPage: React.FC = () => {
       await loadData();
     } catch (err: any) {
       await loadData();
-      showToast(err.message || "Errore nell'aggiornamento dello stato");
+      showToast(err.message || "Errore nell'aggiornamento dello stato", 'error');
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!isController && !isAdmin) return;
+    const confirmed = await confirmAction({
+      title: 'Elimina sondaggio',
+      message: 'Vuoi eliminare questo sondaggio e tutti i voti raccolti?',
+      confirmLabel: 'Elimina',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+
     try {
       await surveysAdapter.deleteSurvey(id);
       showToast('Sondaggio eliminato');
       await loadData();
     } catch (err: any) {
-      showToast(err.message || "Errore nell'eliminazione del sondaggio");
+      showToast(err.message || "Errore nell'eliminazione del sondaggio", 'error');
     }
   };
 
@@ -118,8 +153,6 @@ export const SurveysPage: React.FC = () => {
 
   return (
     <PageShell maxWidth="xl">
-      <ToastBanner message={toastMessage} icon={<Vote className="w-4 h-4 text-amber-400 shrink-0" />} />
-
       <PageHeader
         meta={`${surveys.length} ${surveys.length === 1 ? 'sondaggio' : 'sondaggi'} · ${openCount} aperti`}
         title="Sondaggi di Classe"
@@ -139,7 +172,9 @@ export const SurveysPage: React.FC = () => {
         }
       />
 
-      {surveys.length > 0 ? (
+      {loading ? (
+        <CardGridSkeleton cards={4} columnsClass="grid-cols-1 lg:grid-cols-2" />
+      ) : surveys.length > 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {surveys.map((survey) => {
             const isClosed = survey.status === 'CLOSED';

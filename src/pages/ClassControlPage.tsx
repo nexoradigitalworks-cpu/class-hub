@@ -16,8 +16,8 @@ import {
   Bell,
   Terminal
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { UserProfile, UserRole, ClassMember } from '../types';
 import { classAdapter } from '../services/adapters';
 import { ROLE_LABELS } from '../utils/theme';
@@ -26,17 +26,18 @@ import { ROLE_OPTIONS } from '../utils/dropdownPresets';
 import { AvatarIcon } from '../components/AvatarIcon';
 import { useWebPush } from '../utils/useWebPush';
 import { DebugConsole } from '../components/DebugConsole';
+import { ModalPortal } from '../components/ui/ModalPortal';
 import {
   Button,
   PageHeader,
   PageShell,
   SectionLabel,
-  SurfaceCard,
-  ToastBanner
+  SurfaceCard
 } from '../components/ui/DesignSystem';
 
 export const ClassControlPage: React.FC = () => {
   const { profile, currentClass, allMembers, isAdmin, isController, updateUserRole } = useAuth();
+  const { showToast } = useToast();
   const {
     isSupported,
     isSubscribed,
@@ -50,7 +51,6 @@ export const ClassControlPage: React.FC = () => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [showProjectorModal, setShowProjectorModal] = useState(false);
   const [showDebugConsole, setShowDebugConsole] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [updatingRoleUid, setUpdatingRoleUid] = useState<string | null>(null);
 
   const [allowSelfJoin, setAllowSelfJoin] = useState(currentClass?.allowSelfJoin ?? true);
@@ -69,14 +69,9 @@ export const ClassControlPage: React.FC = () => {
     }
   }, [currentClass]);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
-
   const handlePushToggle = async () => {
     if (!isSupported) {
-      showToast('Notifiche push non supportate da questo browser');
+      showToast('Notifiche push non supportate da questo browser', 'error');
       return;
     }
     try {
@@ -89,11 +84,11 @@ export const ClassControlPage: React.FC = () => {
         if (success) {
           showToast('Notifiche push attivate con successo!');
         } else {
-          showToast('Impossibile attivare: verifica i permessi del browser');
+          showToast('Impossibile attivare: verifica i permessi del browser', 'error');
         }
       }
     } catch {
-      showToast('Errore durante la configurazione delle notifiche');
+      showToast('Errore durante la configurazione delle notifiche', 'error');
     }
   };
 
@@ -119,7 +114,7 @@ export const ClassControlPage: React.FC = () => {
 
   const handleRoleChange = async (targetUid: string, newRole: UserRole) => {
     if (!isAdmin) {
-      showToast("Solo l'Admin può modificare i ruoli della classe");
+      showToast("Solo l'Admin può modificare i ruoli della classe", 'error');
       return;
     }
     try {
@@ -127,7 +122,7 @@ export const ClassControlPage: React.FC = () => {
       await updateUserRole(targetUid, newRole);
       showToast(`Ruolo modificato in ${ROLE_LABELS[newRole].title}`);
     } catch (err: any) {
-      showToast(err?.message || 'Errore durante la modifica del ruolo');
+      showToast(err?.message || 'Errore durante la modifica del ruolo', 'error');
     } finally {
       setUpdatingRoleUid(null);
     }
@@ -149,11 +144,6 @@ export const ClassControlPage: React.FC = () => {
 
   return (
     <PageShell maxWidth="xl">
-      <ToastBanner
-        message={toastMessage}
-        icon={<ShieldCheck className="w-4 h-4 text-purple-400 shrink-0" />}
-      />
-
       <PageHeader
         meta={
           isAdmin
@@ -250,7 +240,7 @@ export const ClassControlPage: React.FC = () => {
 
       {/* Main Split: Settings + Members Directory */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Class Settings (Apple Settings style hairline list) */}
+        {/* Left: Class Settings */}
         <SurfaceCard padding="none" className="lg:col-span-5 overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -301,7 +291,7 @@ export const ClassControlPage: React.FC = () => {
                 type="button"
                 onClick={async () => {
                   if (!isAdmin) {
-                    showToast("Riservato all'Admin");
+                    showToast("Riservato all'Admin", 'error');
                     return;
                   }
                   const newVal = !allowSelfJoin;
@@ -314,7 +304,7 @@ export const ClassControlPage: React.FC = () => {
                       showToast('Impostazione iscrizione aggiornata');
                     } catch (err: any) {
                       setAllowSelfJoin(!newVal);
-                      showToast(err?.message || 'Errore salvataggio impostazione');
+                      showToast(err?.message || 'Errore salvataggio impostazione', 'error');
                     }
                   }
                 }}
@@ -343,7 +333,7 @@ export const ClassControlPage: React.FC = () => {
                 type="button"
                 onClick={async () => {
                   if (!isAdmin) {
-                    showToast("Riservato all'Admin");
+                    showToast("Riservato all'Admin", 'error');
                     return;
                   }
                   const newVal = !controllerNotices;
@@ -356,7 +346,7 @@ export const ClassControlPage: React.FC = () => {
                       showToast('Permessi controller aggiornati');
                     } catch (err: any) {
                       setControllerNotices(!newVal);
-                      showToast(err?.message || 'Errore salvataggio impostazione');
+                      showToast(err?.message || 'Errore salvataggio impostazione', 'error');
                     }
                   }
                 }}
@@ -385,7 +375,7 @@ export const ClassControlPage: React.FC = () => {
                 type="button"
                 onClick={async () => {
                   if (!isAdmin) {
-                    showToast("Riservato all'Admin");
+                    showToast("Riservato all'Admin", 'error');
                     return;
                   }
                   const newVal = !lockVolunteers;
@@ -398,7 +388,7 @@ export const ClassControlPage: React.FC = () => {
                       showToast('Blocco volontari aggiornato');
                     } catch (err: any) {
                       setLockVolunteers(!newVal);
-                      showToast(err?.message || 'Errore salvataggio impostazione');
+                      showToast(err?.message || 'Errore salvataggio impostazione', 'error');
                     }
                   }
                 }}
@@ -532,65 +522,61 @@ export const ClassControlPage: React.FC = () => {
         </div>
       )}
 
-      {/* Projector / LIM Fullscreen Code Modal */}
-      <AnimatePresence>
-        {showProjectorModal && (
-          <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-md z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              className="bg-white rounded-3xl p-8 sm:p-12 max-w-xl w-full text-center space-y-6 shadow-2xl relative"
-            >
-              <button
-                type="button"
-                onClick={() => setShowProjectorModal(false)}
-                className="absolute top-4 right-4 p-2 text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-6 h-6" />
-              </button>
+      {/* Projector / LIM Fullscreen Code Modal (Portaled) */}
+      <ModalPortal
+        isOpen={showProjectorModal}
+        onClose={() => setShowProjectorModal(false)}
+        maxWidthClass="max-w-xl"
+        backdropClassName="bg-slate-950/85 backdrop-blur-md"
+      >
+        <div className="bg-white rounded-3xl p-8 sm:p-12 w-full text-center space-y-6 shadow-2xl relative">
+          <button
+            type="button"
+            onClick={() => setShowProjectorModal(false)}
+            className="absolute top-4 right-4 p-2 text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-100 cursor-pointer"
+          >
+            <X className="w-6 h-6" />
+          </button>
 
-              <div className="w-16 h-16 rounded-2xl bg-blue-100 text-[#2563EB] flex items-center justify-center mx-auto">
-                <GraduationCap className="w-8 h-8" />
-              </div>
-
-              <div>
-                <p className="text-xs uppercase font-bold tracking-widest text-[#2563EB] mb-1">
-                  Accesso Classe Virtuale ClassHub
-                </p>
-                <h3 className="text-2xl font-bold text-slate-900">{className}</h3>
-                <p className="text-sm text-slate-500 mt-1">
-                  Inserisci questo codice su ClassHub per unirti alla classe
-                </p>
-              </div>
-
-              <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200">
-                <span className="font-mono text-5xl sm:text-6xl font-black tracking-widest text-[#2563EB] tabular-nums">
-                  {classCode}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-center gap-3">
-                <Button
-                  variant="primary"
-                  size="md"
-                  icon={<Copy className="w-4 h-4" />}
-                  onClick={handleCopyCode}
-                >
-                  {copied ? 'Copiato!' : 'Copia Codice'}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="md"
-                  onClick={() => setShowProjectorModal(false)}
-                >
-                  Chiudi
-                </Button>
-              </div>
-            </motion.div>
+          <div className="w-16 h-16 rounded-2xl bg-blue-100 text-[#2563EB] flex items-center justify-center mx-auto">
+            <GraduationCap className="w-8 h-8" />
           </div>
-        )}
-      </AnimatePresence>
+
+          <div>
+            <p className="text-xs uppercase font-bold tracking-widest text-[#2563EB] mb-1">
+              Accesso Classe Virtuale ClassHub
+            </p>
+            <h3 className="text-2xl font-bold text-slate-900">{className}</h3>
+            <p className="text-sm text-slate-500 mt-1">
+              Inserisci questo codice su ClassHub per unirti alla classe
+            </p>
+          </div>
+
+          <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200">
+            <span className="font-mono text-5xl sm:text-6xl font-black tracking-widest text-[#2563EB] tabular-nums">
+              {classCode}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-center gap-3">
+            <Button
+              variant="primary"
+              size="md"
+              icon={<Copy className="w-4 h-4" />}
+              onClick={handleCopyCode}
+            >
+              {copied ? 'Copiato!' : 'Copia Codice'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setShowProjectorModal(false)}
+            >
+              Chiudi
+            </Button>
+          </div>
+        </div>
+      </ModalPortal>
     </PageShell>
   );
 };

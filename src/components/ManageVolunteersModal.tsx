@@ -8,6 +8,7 @@ import { classAdapter, interrogationsAdapter } from '../services/adapters';
 import { Interrogation, ClassMember, VolunteerSlot, VolunteerStatus } from '../types';
 import { AvatarIcon } from './AvatarIcon';
 import { formatVolunteerName } from '../utils/formatters';
+import { ModalPortal } from './ui/ModalPortal';
 
 interface Props {
   isOpen: boolean;
@@ -41,6 +42,7 @@ export const ManageVolunteersModal: React.FC<Props> = ({
   useEffect(() => {
     if (!isOpen || !interrogation) return;
     setErrorMessage(null);
+    setSuccessToast(null);
     setSearchTerm('');
     setSelectedUserIds([]);
 
@@ -77,7 +79,7 @@ export const ManageVolunteersModal: React.FC<Props> = ({
   if (!isOpen || !interrogation) return null;
   if (!isController && !isAdmin) {
     return (
-      <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+      <ModalPortal isOpen={isOpen && Boolean(interrogation)} onClose={onClose}>
         <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl border border-slate-200 text-center space-y-3">
           <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
           <h3 className="font-bold text-slate-900">Accesso Riservato</h3>
@@ -85,13 +87,14 @@ export const ManageVolunteersModal: React.FC<Props> = ({
             Solo i rappresentanti (Controller) e gli amministratori possono gestire manualmente i volontari e registrare le interrogazioni.
           </p>
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold"
+            className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold cursor-pointer"
           >
             Chiudi
           </button>
         </div>
-      </div>
+      </ModalPortal>
     );
   }
 
@@ -195,8 +198,8 @@ export const ManageVolunteersModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 animate-in fade-in">
-      <div className="bg-white rounded-3xl max-w-2xl w-full flex flex-col max-h-[92vh] shadow-2xl border border-slate-200 overflow-hidden">
+    <ModalPortal isOpen={isOpen && Boolean(interrogation)} onClose={onClose}>
+      <div className="bg-white rounded-3xl max-w-2xl w-full flex flex-col max-h-[92vh] shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in">
         
         {/* Header */}
         <div className="p-5 sm:p-6 border-b border-slate-100 flex items-start justify-between gap-3 bg-slate-50/60">
@@ -436,6 +439,6 @@ export const ManageVolunteersModal: React.FC<Props> = ({
         </div>
 
       </div>
-    </div>
+    </ModalPortal>
   );
 };

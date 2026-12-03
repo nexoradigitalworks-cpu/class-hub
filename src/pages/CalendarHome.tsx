@@ -19,7 +19,6 @@ import {
   Calendar as CalendarIcon,
   Clock,
   Plus,
-  Info,
   Trash2,
   Sparkles,
   Columns,
@@ -51,6 +50,14 @@ import {
 import { toggleVolunteerReservation } from '../services/interrogations';
 import { CreateEventModal } from '../components/CreateEventModal';
 import { CreateInterrogationModal } from '../components/CreateInterrogationModal';
+import { useToast } from '../context/ToastContext';
+import { useConfirm } from '../context/ConfirmContext';
+import { CalendarSkeleton } from '../components/ui/Skeletons';
+import {
+  enqueueOfflineAction,
+  isOfflineOrNetworkError,
+  OFFLINE_SYNCED_EVENT
+} from '../utils/offlineQueue';
 import {
   buildProfileMilestones,
   InteractiveCompletionBar
@@ -102,6 +109,9 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
   onRefreshOwnProfile
 }) => {
   const { profile, currentClass, isController, isAdmin, effectiveRole } = useAuth();
+  const { showToast } = useToast();
+  const { confirmAction } = useConfirm();
+  const targetClassId = profile?.activeClassId || profile?.classId || currentClass?.id || 'cls-dev-test';
 
   // Date & View state
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
@@ -110,6 +120,7 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
   const [mobileWeekView, setMobileWeekView] = useState<MobileWeekView>('day');
 
   // Data state
+  const [loading, setLoading] = useState(true);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [interrogations, setInterrogations] = useState<Interrogation[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -120,7 +131,6 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
   const [eventToEdit, setEventToEdit] = useState<CalendarEvent | null>(null);
   const [isInterrogationModalOpen, setIsInterrogationModalOpen] = useState(false);
   const [interrogationToEdit, setInterrogationToEdit] = useState<Interrogation | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<CalendarFilterType>('ALL');
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [modalDate, setModalDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
@@ -129,68 +139,77 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
 
   const effectiveOwnProfile = externalOwnProfile ?? ownProfileBundle;
   const effectiveProfileCompletion = externalOwnProfile?.completion ?? profileCompletion;
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3200);
-  };
+  const hasExternalProfile = externalOwnProfile !== undefined;
 
   const refreshData = useCallback(async () => {
-    if (!profile) return;
-    const cid = profile.classId || profile.activeClassId || 'cls-dev-test';
+    if (!profile) {
+      setLoading(false);
+      return;
+    }
     try {
-      const [evs, ints, nots, subs, ownProfile] = await Promise.all([
-        eventsAdapter.getEvents(cid, profile.uid),
-        interrogationsAdapter.getInterrogations(cid),
-        noticesAdapter.getNotices(cid),
-        timetableAdapter.getSubjects(cid),
-        studentProfileAdapter
-          .getStudentProfile(profile.uid, profile.uid, effectiveRole, cid, currentClass?.name || profile.className)
-          .catch(() => null)
+      const [evs, ints, nots, subs, fetchedOwnProfile] = await Promise.all([
+        eventsAdapter.getEvents(targetClassId, profile.uid),
+        interrogationsAdapter.getInterrogations(targetClassId),
+        noticesAdapter.getNotices(targetClassId),
+        timetableAdapter.getSubjects(targetClassId),
+        hasExternalProfile
+          ? Promise.resolve(null)
+          : studentProfileAdapter
+              .getStudentProfile(
+                profile.uid,
+                profile.uid,
+                effectiveRole,
+                targetClassId,
+                currentClass?.name || profile.className
+              )
+              .catch(() => null)
       ]);
       setEvents(evs);
       setInterrogations(ints);
       setNotices(nots);
       setClassSubjects(subs);
-      if (ownProfile) {
-        setOwnProfileBundle(ownProfile);
-        setProfileCompletion(ownProfile.completion);
-      }
-      if (onRefreshOwnProfile) {
-        await onRefreshOwnProfile();
+      if (fetchedOwnProfile) {
+        setOwnProfileBundle(fetchedOwnProfile);
+        setProfileCompletion(fetchedOwnProfile.completion);
       }
     } catch {
       // Fallback
+    } finally {
+      setLoading(false);
     }
   }, [
-    profile?.classId,
-    profile?.activeClassId,
+    targetClassId,
     profile?.uid,
-    profile?.firstName,
-    profile?.lastName,
-    profile?.email,
-    profile?.avatarId,
     profile?.className,
     currentClass?.name,
     effectiveRole,
-    onRefreshOwnProfile
+    hasExternalProfile
   ]);
 
   useEffect(() => {
+    setLoading(true);
     refreshData();
   }, [refreshData]);
 
   useEffect(() => {
     const handleProfileSync = () => {
-      refreshData();
+      void refreshData();
+      if (!hasExternalProfile && onRefreshOwnProfile) {
+        void onRefreshOwnProfile();
+      }
+    };
+    const handleOfflineSynced = () => {
+      void refreshData();
     };
     window.addEventListener('classhub-profile-updated', handleProfileSync);
     window.addEventListener('classhub-profile-completed', handleProfileSync);
+    window.addEventListener(OFFLINE_SYNCED_EVENT, handleOfflineSynced);
     return () => {
       window.removeEventListener('classhub-profile-updated', handleProfileSync);
       window.removeEventListener('classhub-profile-completed', handleProfileSync);
+      window.removeEventListener(OFFLINE_SYNCED_EVENT, handleOfflineSynced);
     };
-  }, [refreshData]);
+  }, [refreshData, hasExternalProfile, onRefreshOwnProfile]);
 
   // Week calculation (Monday - Friday: 5 days)
   const weekStartMonday = startOfWeek(currentDate, { weekStartsOn: 1 });
@@ -389,7 +408,7 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
     );
 
     try {
-      const res = await toggleVolunteerReservation(profile.classId || '', interrogationId, {
+      const res = await toggleVolunteerReservation(targetClassId, interrogationId, {
         uid: myUid,
         name: myName,
         avatarId: profile.avatarId
@@ -397,26 +416,49 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
       showToast(res.message);
       refreshData();
     } catch (err: any) {
+      if (isOfflineOrNetworkError(err)) {
+        enqueueOfflineAction(
+          'TOGGLE_VOLUNTEER',
+          `${isAlreadyBooked ? 'Ritiro' : 'Prenotazione'} ${targetInter.subject}`,
+          {
+            classId: targetClassId,
+            interrogationId,
+            userId: myUid,
+            fullName: myName,
+            avatarId: profile.avatarId || 'avatar-blue'
+          }
+        );
+        showToast('Offline: prenotazione salvata in coda per la sincronizzazione.', 'info');
+        return;
+      }
       setInterrogations(currentInters);
-      showToast(err.message || "Impossibile completare l'operazione.");
+      showToast(err.message || "Impossibile completare l'operazione.", 'error');
     }
   };
 
   const handleDeleteEvent = async (eventId: string, isPersonal: boolean, authorId: string) => {
     if (isPersonal && authorId !== profile?.uid) {
-      showToast('Non puoi eliminare un evento personale altrui');
+      showToast('Non puoi eliminare un evento personale altrui', 'error');
       return;
     }
     if (!isPersonal && !isController && !isAdmin) {
-      showToast("Solo il Controller o l'Admin possono eliminare eventi di classe");
+      showToast("Solo il Controller o l'Admin possono eliminare eventi di classe", 'error');
       return;
     }
+    const confirmed = await confirmAction({
+      title: 'Elimina impegno',
+      message: 'Vuoi eliminare questo impegno dal calendario?',
+      confirmLabel: 'Elimina',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+
     try {
       await eventsAdapter.deleteEvent(eventId);
       showToast('Evento rimosso con successo');
       refreshData();
     } catch (err: any) {
-      showToast(err.message || "Errore nella rimozione dell'evento");
+      showToast(err.message || "Errore nella rimozione dell'evento", 'error');
     }
   };
 
@@ -434,17 +476,23 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
 
   const handleDeleteInterrogation = async (interrogationId: string) => {
     if (!isController && !isAdmin) {
-      showToast("Solo il Controller o l'Admin possono eliminare le interrogazioni");
+      showToast("Solo il Controller o l'Admin possono eliminare le interrogazioni", 'error');
       return;
     }
-    if (confirm('Sei sicuro di voler eliminare questa interrogazione programmata?')) {
-      try {
-        await interrogationsAdapter.deleteInterrogation(interrogationId);
-        showToast('Interrogazione eliminata con successo');
-        refreshData();
-      } catch (err: any) {
-        showToast(err.message || "Errore nell'eliminazione dell'interrogazione");
-      }
+    const confirmed = await confirmAction({
+      title: 'Elimina interrogazione',
+      message: 'Sei sicuro di voler eliminare questa interrogazione programmata?',
+      confirmLabel: 'Elimina',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+
+    try {
+      await interrogationsAdapter.deleteInterrogation(interrogationId);
+      showToast('Interrogazione eliminata con successo');
+      refreshData();
+    } catch (err: any) {
+      showToast(err.message || "Errore nell'eliminazione dell'interrogazione", 'error');
     }
   };
 
@@ -814,21 +862,6 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
 
   return (
     <div className="flex-1 flex flex-col bg-[#F7F8FA] overflow-y-auto min-h-full">
-      {/* Toast Notification */}
-      <AnimatePresence>
-        {toastMessage && (
-          <motion.div
-            initial={{ opacity: 0, y: -16, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -16, scale: 0.96 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed top-4 right-4 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs sm:text-sm flex items-center gap-2 border border-slate-800 font-medium"
-          >
-            <Info className="w-4 h-4 text-blue-400 shrink-0" />
-            <span>{toastMessage}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* UNIFIED CLEAN WORKSPACE HEADER */}
       <header className="bg-white border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 pt-4 pb-3.5 space-y-3.5 shrink-0">
@@ -1085,8 +1118,11 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
             )}
         </AnimatePresence>
 
+        {/* ==================== INITIAL SKELETON ==================== */}
+        {loading && events.length === 0 && interrogations.length === 0 && <CalendarSkeleton />}
+
         {/* ==================== WEEK VIEW ==================== */}
-        {rangeMode === 'week' && (
+        {!(loading && events.length === 0 && interrogations.length === 0) && rangeMode === 'week' && (
           <div className="flex-1 flex flex-col space-y-4">
             {/* Desktop (lg+): Clean 5-Column Planner Board */}
             <div className="hidden lg:grid lg:grid-cols-5 gap-3.5 flex-1 min-h-[480px]">
@@ -1547,7 +1583,7 @@ export const CalendarHome: React.FC<CalendarHomeProps> = ({
         )}
 
         {/* ==================== MONTH VIEW ==================== */}
-        {rangeMode === 'month' && (
+        {!(loading && events.length === 0 && interrogations.length === 0) && rangeMode === 'month' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Month Grid */}
             <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">

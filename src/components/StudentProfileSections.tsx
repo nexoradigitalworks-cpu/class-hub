@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   User, Calendar, MapPin, Phone, Mail, Users, Plus, Edit3, Trash2,
-  ShieldAlert, Lock, Eye, EyeOff, Check, Star, X, ChevronDown, ChevronRight, Sparkles
+  ShieldAlert, Lock, Eye, EyeOff, Check, Star, X, ChevronDown, ChevronRight, Sparkles, Download
 } from 'lucide-react';
 import {
   FamilyRelationType,
@@ -32,6 +32,15 @@ import {
   buildProfileMilestones,
   InteractiveCompletionBar
 } from './ui/InteractiveCompletionBar';
+import { StudentExportConfig, StudentExportModal } from './StudentExportModal';
+import { exportStudentsData } from '../utils/studentExport';
+import { useConfirm } from '../context/ConfirmContext';
+import {
+  validateBirthDate,
+  validateEmail,
+  validatePhone,
+  validateRequired
+} from '../utils/formValidation';
 
 interface StudentProfileSectionsProps {
   bundle: StudentProfileBundle;
@@ -64,9 +73,12 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
   onOpenModuleAtStep,
   onNotify
 }) => {
+  const { confirmAction } = useConfirm();
   // Active editing section
   const [editingSection, setEditingSection] = useState<ProfileSectionKey | null>(null);
   const [saving, setSaving] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string | null>>({});
 
   const canEditOwnerAccountFields = bundle.userId === viewerUserId;
 
@@ -116,6 +128,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
     setEditingSection(null);
     setEditingFamilyId(null);
     setConfirmSensitiveSave(false);
+    setFieldErrors({});
     setSensitiveRevealed(!isAdminView);
   }, [
     bundle.userId,
@@ -155,7 +168,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
     const cleanFirst = firstName.trim();
     const cleanLast = lastName.trim();
     if (!cleanFirst || isPlaceholderFirstName(cleanFirst)) {
-      onNotify('Inserisci un nome valido per salvare.');
+      setFieldErrors((p) => ({ ...p, firstName: 'Inserisci un nome valido.' }));
       return;
     }
     try {
@@ -172,6 +185,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
       emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       setEditingSection(null);
+      setFieldErrors({});
       onNotify('Identità aggiornata');
     } catch (err: any) {
       onNotify(err?.message || 'Errore durante il salvataggio.');
@@ -182,6 +196,11 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
 
   const handleSaveAnagrafica = async (e: React.FormEvent) => {
     e.preventDefault();
+    const bDateErr = validateBirthDate(birthDate, false);
+    if (bDateErr) {
+      setFieldErrors((p) => ({ ...p, birthDate: bDateErr }));
+      return;
+    }
     try {
       setSaving(true);
       await studentProfileAdapter.saveStudentDetails(bundle.userId, viewerUserId, viewerRole, {
@@ -192,6 +211,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
       emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       setEditingSection(null);
+      setFieldErrors({});
       onNotify('Dati anagrafici salvati');
     } catch (err: any) {
       onNotify(err?.message || 'Errore durante il salvataggio.');
@@ -204,17 +224,10 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
     e.preventDefault();
     const cleanPhone = phone.trim();
     const cleanEmail = email.trim();
-    if (
-      cleanPhone &&
-      (!/^[+\d\s().-]+$/.test(cleanPhone) ||
-        cleanPhone.replace(/\D/g, '').length < 6 ||
-        cleanPhone.replace(/\D/g, '').length > 16)
-    ) {
-      onNotify('Inserisci un numero di telefono valido (es. +39 340 123 4567).');
-      return;
-    }
-    if (canEditOwnerAccountFields && cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      onNotify('Inserisci un indirizzo email valido.');
+    const phoneErr = validatePhone(cleanPhone, false);
+    const emailErr = canEditOwnerAccountFields ? validateEmail(cleanEmail, false) : null;
+    if (phoneErr || emailErr) {
+      setFieldErrors((p) => ({ ...p, phone: phoneErr, email: emailErr }));
       return;
     }
     try {
@@ -236,6 +249,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
       emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       setEditingSection(null);
+      setFieldErrors({});
       onNotify('Contatti studente aggiornati');
     } catch (err: any) {
       onNotify(err?.message || 'Errore durante il salvataggio.');
@@ -245,6 +259,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
   };
 
   const openNewFamilyForm = () => {
+    setFieldErrors({});
     setEditingFamilyId('NEW');
     setFamFirstName('');
     setFamLastName(cleanLastValue(bundle.lastName));
@@ -256,6 +271,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
   };
 
   const openEditFamilyForm = (c: StudentFamilyContact) => {
+    setFieldErrors({});
     setEditingFamilyId(c.id);
     setFamFirstName(c.firstName);
     setFamLastName(c.lastName);
@@ -268,21 +284,40 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
 
   const handleSaveFamily = async (e: React.FormEvent) => {
     e.preventDefault();
+    const famFirstErr = validateRequired(famFirstName, 'il nome del referente');
+    const famPhoneErr = famPhone.trim() ? validatePhone(famPhone, false) : null;
+    const famEmailErr = famEmail.trim() ? validateEmail(famEmail, false) : null;
+    const missingContact =
+      !famPhone.trim() && !famEmail.trim()
+        ? 'Inserisci almeno un numero di telefono o una email.'
+        : null;
+
+    if (famFirstErr || famPhoneErr || famEmailErr || missingContact) {
+      setFieldErrors((p) => ({
+        ...p,
+        famFirstName: famFirstErr,
+        famPhone: famPhoneErr || missingContact,
+        famEmail: famEmailErr
+      }));
+      return;
+    }
+
     try {
       setSaving(true);
       await studentProfileAdapter.upsertFamilyContact(bundle.userId, viewerUserId, viewerRole, {
         ...(editingFamilyId && editingFamilyId !== 'NEW' ? { id: editingFamilyId } : {}),
-        firstName: famFirstName,
-        lastName: famLastName,
+        firstName: famFirstName.trim(),
+        lastName: famLastName.trim(),
         relationType: famRelationType,
-        relationLabel: famRelationType === 'ALTRO' ? famRelationLabel : undefined,
-        phone: famPhone,
-        email: famEmail,
+        relationLabel: famRelationType === 'ALTRO' ? famRelationLabel.trim() : undefined,
+        phone: famPhone.trim(),
+        email: famEmail.trim(),
         isPrimary: famPrimary
       });
       emitProfileUpdatedEvent(bundle.userId);
       await onUpdated();
       setEditingFamilyId(null);
+      setFieldErrors({});
       onNotify('Referente familiare salvato');
     } catch (err: any) {
       onNotify(err?.message || 'Errore durante il salvataggio del referente.');
@@ -292,7 +327,13 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
   };
 
   const handleDeleteFamily = async (contactId: string) => {
-    if (!confirm('Rimuovere questo referente familiare dal profilo?')) return;
+    const confirmed = await confirmAction({
+      title: 'Rimuovi referente familiare',
+      message: 'Sei sicuro di voler rimuovere questo referente familiare dal profilo?',
+      confirmLabel: 'Rimuovi',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
     try {
       setSaving(true);
       await studentProfileAdapter.deleteFamilyContact(bundle.userId, viewerUserId, viewerRole, contactId);
@@ -362,16 +403,26 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
             </div>
           </div>
 
-          {(!isAdminView || bundle.userId === viewerUserId) && (
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             <Button
               variant="secondary"
               size="sm"
-              icon={<Edit3 className="w-3.5 h-3.5" />}
-              onClick={() => setEditingSection(editingSection === 'identity' ? null : 'identity')}
+              icon={<Download className="w-3.5 h-3.5" />}
+              onClick={() => setShowExportModal(true)}
             >
-              {editingSection === 'identity' ? 'Chiudi' : 'Modifica identità'}
+              Esporta dati
             </Button>
-          )}
+            {(!isAdminView || bundle.userId === viewerUserId) && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Edit3 className="w-3.5 h-3.5" />}
+                onClick={() => setEditingSection(editingSection === 'identity' ? null : 'identity')}
+              >
+                {editingSection === 'identity' ? 'Chiudi' : 'Modifica identità'}
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Interactive Progressive Completion Bar */}
@@ -402,6 +453,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
           <form
             id="profile-section-identity"
             onSubmit={handleSaveIdentity}
+            noValidate
             className="pt-4 border-t border-slate-100 space-y-4"
           >
             <SectionLabel>Modifica Identità & Avatar</SectionLabel>
@@ -409,8 +461,11 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
               <InputField
                 label="Nome"
                 value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                required
+                error={fieldErrors.firstName}
+                onChange={(e) => {
+                  setFirstName(e.target.value);
+                  if (fieldErrors.firstName) setFieldErrors((p) => ({ ...p, firstName: null }));
+                }}
               />
               <InputField
                 label="Cognome"
@@ -480,12 +535,16 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
             </div>
 
             {editingSection === 'anagrafica' ? (
-              <form onSubmit={handleSaveAnagrafica} className="space-y-3 pt-1">
+              <form onSubmit={handleSaveAnagrafica} noValidate className="space-y-3 pt-1">
                 <InputField
                   label="Data di nascita"
                   type="date"
                   value={birthDate}
-                  onChange={(e) => setBirthDate(e.target.value)}
+                  error={fieldErrors.birthDate}
+                  onChange={(e) => {
+                    setBirthDate(e.target.value);
+                    if (fieldErrors.birthDate) setFieldErrors((p) => ({ ...p, birthDate: null }));
+                  }}
                 />
                 <InputField
                   label="Luogo di nascita"
@@ -557,7 +616,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
             </div>
 
             {editingSection === 'contacts' ? (
-              <form onSubmit={handleSaveContacts} className="space-y-3 pt-1">
+              <form onSubmit={handleSaveContacts} noValidate className="space-y-3 pt-1">
                 <InputField
                   label="Numero di telefono"
                   type="tel"
@@ -565,7 +624,11 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
                   autoComplete="tel"
                   placeholder="+39 340 000 0000"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  error={fieldErrors.phone}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    if (fieldErrors.phone) setFieldErrors((p) => ({ ...p, phone: null }));
+                  }}
                 />
                 <InputField
                   label="Email studente"
@@ -573,7 +636,11 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
                   inputMode="email"
                   autoComplete="email"
                   value={canEditOwnerAccountFields ? email : bundle.email}
-                  onChange={canEditOwnerAccountFields ? (e) => setEmail(e.target.value) : undefined}
+                  error={fieldErrors.email}
+                  onChange={canEditOwnerAccountFields ? (e) => {
+                    setEmail(e.target.value);
+                    if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: null }));
+                  } : undefined}
                   disabled={!canEditOwnerAccountFields}
                   placeholder="nome@studente.it"
                   hint={
@@ -643,6 +710,7 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
         {editingFamilyId && (
           <form
             onSubmit={handleSaveFamily}
+            noValidate
             className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -664,8 +732,11 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
                 label="Nome *"
                 placeholder="Nome"
                 value={famFirstName}
-                onChange={(e) => setFamFirstName(e.target.value)}
-                required
+                error={fieldErrors.famFirstName}
+                onChange={(e) => {
+                  setFamFirstName(e.target.value);
+                  if (fieldErrors.famFirstName) setFieldErrors((p) => ({ ...p, famFirstName: null }));
+                }}
               />
               <InputField
                 label="Cognome"
@@ -708,14 +779,24 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
                 type="tel"
                 placeholder="+39 335 000 0000"
                 value={famPhone}
-                onChange={(e) => setFamPhone(e.target.value)}
+                error={fieldErrors.famPhone}
+                onChange={(e) => {
+                  setFamPhone(e.target.value);
+                  if (fieldErrors.famPhone) setFieldErrors((p) => ({ ...p, famPhone: null }));
+                }}
               />
               <InputField
                 label="Email"
                 type="email"
                 placeholder="nome@esempio.it"
                 value={famEmail}
-                onChange={(e) => setFamEmail(e.target.value)}
+                error={fieldErrors.famEmail}
+                onChange={(e) => {
+                  setFamEmail(e.target.value);
+                  if (fieldErrors.famEmail || fieldErrors.famPhone) {
+                    setFieldErrors((p) => ({ ...p, famEmail: null, famPhone: null }));
+                  }
+                }}
               />
             </div>
 
@@ -941,6 +1022,25 @@ export const StudentProfileSections: React.FC<StudentProfileSectionsProps> = ({
           </dl>
         )}
       </SurfaceCard>
+
+      <StudentExportModal
+        isOpen={showExportModal}
+        mode="single"
+        className={bundle.className}
+        singleStudent={bundle}
+        defaultIncludeSensitive={!isAdminView || sensitiveRevealed}
+        onClose={() => setShowExportModal(false)}
+        onExport={(config: StudentExportConfig) => {
+          const fileName = exportStudentsData(config.format, {
+            students: [bundle],
+            className: bundle.className,
+            includeFamily: config.includeFamily,
+            includeSensitive: config.includeSensitive
+          });
+          setShowExportModal(false);
+          onNotify(`Scheda esportata: ${fileName}`);
+        }}
+      />
     </div>
   );
 };

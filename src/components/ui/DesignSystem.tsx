@@ -171,11 +171,13 @@ export const Button: React.FC<ButtonProps> = ({
 interface InputFieldProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label: string;
   hint?: string;
+  error?: string | null;
 }
 
 export const InputField: React.FC<InputFieldProps> = ({
   label,
   hint,
+  error,
   className = '',
   id,
   ...rest
@@ -188,10 +190,22 @@ export const InputField: React.FC<InputFieldProps> = ({
       </label>
       <input
         id={inputId}
-        className={`block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] min-h-[44px] sm:min-h-[42px] px-3 sm:px-3.5 py-2 rounded-xl border border-slate-200/90 bg-white text-base sm:text-sm leading-normal text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition-colors duration-150 [&::-webkit-date-and-time-value]:text-left ${className}`}
+        aria-invalid={Boolean(error)}
+        className={`block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] min-h-[44px] sm:min-h-[42px] px-3 sm:px-3.5 py-2 rounded-xl border bg-white text-base sm:text-sm leading-normal text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors duration-150 [&::-webkit-date-and-time-value]:text-left ${
+          error
+            ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+            : 'border-slate-200/90 focus:border-blue-500 focus:ring-blue-500/15'
+        } ${className}`}
         {...rest}
       />
-      {hint && <p className="text-[11px] text-slate-400">{hint}</p>}
+      {error ? (
+        <p className="text-[11px] font-medium text-rose-600 flex items-center gap-1">
+          <AlertCircle className="w-3 h-3 shrink-0" />
+          <span>{error}</span>
+        </p>
+      ) : hint ? (
+        <p className="text-[11px] text-slate-400">{hint}</p>
+      ) : null}
     </div>
   );
 };
@@ -199,11 +213,13 @@ export const InputField: React.FC<InputFieldProps> = ({
 interface TextareaFieldProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   label: string;
   hint?: string;
+  error?: string | null;
 }
 
 export const TextareaField: React.FC<TextareaFieldProps> = ({
   label,
   hint,
+  error,
   className = '',
   id,
   ...rest
@@ -216,10 +232,22 @@ export const TextareaField: React.FC<TextareaFieldProps> = ({
       </label>
       <textarea
         id={inputId}
-        className={`block w-full min-w-0 max-w-full box-border px-3 sm:px-3.5 py-2.5 rounded-xl border border-slate-200/90 bg-white text-base sm:text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition-colors duration-150 resize-y ${className}`}
+        aria-invalid={Boolean(error)}
+        className={`block w-full min-w-0 max-w-full box-border px-3 sm:px-3.5 py-2.5 rounded-xl border bg-white text-base sm:text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors duration-150 resize-y ${
+          error
+            ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+            : 'border-slate-200/90 focus:border-blue-500 focus:ring-blue-500/15'
+        } ${className}`}
         {...rest}
       />
-      {hint && <p className="text-[11px] text-slate-400">{hint}</p>}
+      {error ? (
+        <p className="text-[11px] font-medium text-rose-600 flex items-center gap-1">
+          <AlertCircle className="w-3 h-3 shrink-0" />
+          <span>{error}</span>
+        </p>
+      ) : hint ? (
+        <p className="text-[11px] text-slate-400">{hint}</p>
+      ) : null}
     </div>
   );
 };

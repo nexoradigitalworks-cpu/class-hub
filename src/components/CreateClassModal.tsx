@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, PlusCircle, Check, Copy, ArrowRight, Loader2, School, AlertCircle } from 'lucide-react';
+import { X, PlusCircle, Check, Copy, ArrowRight, Loader2, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { ModalPortal } from './ui/ModalPortal';
+import { validateRequired } from '../utils/formValidation';
 
 interface CreateClassModalProps {
   isOpen: boolean;
@@ -16,18 +18,18 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
   const [academicYear, setAcademicYear] = useState('2026/2027');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [classNameError, setClassNameError] = useState<string | null>(null);
 
   // Success step
   const [createdInfo, setCreatedInfo] = useState<{ classId: string; code: string; name: string } | null>(null);
   const [copied, setCopied] = useState(false);
-
-  if (!isOpen) return null;
 
   const handleReset = () => {
     setClassName('');
     setSchoolName('');
     setAcademicYear('2026/2027');
     setError(null);
+    setClassNameError(null);
     setCreatedInfo(null);
     setCopied(false);
   };
@@ -41,12 +43,13 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
     e.preventDefault();
     setError(null);
 
-    const cleanName = className.trim();
-    if (!cleanName) {
-      setError('Inserisci il nome della classe.');
+    const nameErr = validateRequired(className, 'il nome della classe');
+    if (nameErr) {
+      setClassNameError(nameErr);
       return;
     }
 
+    const cleanName = className.trim();
     try {
       setLoading(true);
       const res = await createClass(cleanName, schoolName, academicYear);
@@ -70,7 +73,7 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+    <ModalPortal isOpen={isOpen} onClose={handleClose}>
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -78,8 +81,10 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
         className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-200 relative overflow-hidden"
       >
         <button
+          type="button"
           onClick={handleClose}
           className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+          aria-label="Chiudi"
         >
           <X className="w-5 h-5" />
         </button>
@@ -110,7 +115,7 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="space-y-4">
+              <form onSubmit={handleSubmit} noValidate className="space-y-4">
                 <div className="w-full min-w-0">
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Nome della classe *
@@ -118,13 +123,25 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
                   <input
                     type="text"
                     value={className}
-                    onChange={(e) => setClassName(e.target.value)}
+                    onChange={(e) => {
+                      setClassName(e.target.value);
+                      if (classNameError) setClassNameError(null);
+                    }}
                     placeholder="Es. 4° Liceo Scientifico A"
-                    required
                     disabled={loading}
                     autoFocus
-                    className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition"
+                    className={`block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 bg-slate-50 border rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
+                      classNameError
+                        ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                        : 'border-slate-200 focus:ring-purple-500/20 focus:border-purple-500'
+                    }`}
                   />
+                  {classNameError && (
+                    <p className="text-[11px] font-medium text-rose-600 mt-1 flex items-center gap-1">
+                      <AlertCircle className="w-3 h-3 shrink-0" />
+                      <span>{classNameError}</span>
+                    </p>
+                  )}
                 </div>
 
                 <div className="w-full min-w-0">
@@ -170,7 +187,7 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
                   </button>
                   <button
                     type="submit"
-                    disabled={loading || !className.trim()}
+                    disabled={loading}
                     className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-semibold rounded-xl text-xs transition shadow-sm shadow-purple-500/20 flex items-center gap-2 cursor-pointer disabled:opacity-60"
                   >
                     {loading ? (
@@ -215,6 +232,7 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
                     {createdInfo.code}
                   </span>
                   <button
+                    type="button"
                     onClick={handleCopyCode}
                     className="p-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 transition shadow-2xs cursor-pointer"
                     title="Copia codice"
@@ -228,6 +246,7 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
               </div>
 
               <button
+                type="button"
                 onClick={handleClose}
                 className="w-full py-2.5 px-4 bg-[#2563EB] hover:bg-blue-700 text-white font-semibold rounded-xl text-xs transition shadow-sm flex items-center justify-center gap-2 cursor-pointer"
               >
@@ -238,6 +257,6 @@ export const CreateClassModal: React.FC<CreateClassModalProps> = ({ isOpen, onCl
           )}
         </AnimatePresence>
       </motion.div>
-    </div>
+    </ModalPortal>
   );
 };

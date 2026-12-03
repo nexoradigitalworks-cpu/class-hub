@@ -26,6 +26,11 @@ import {
   isPlaceholderLastName,
   markProfileLocallyCompleted
 } from '../../utils/profileCompletion';
+import {
+  cachedRead,
+  invalidateAllReadCaches,
+  invalidateCachePrefix
+} from '../../utils/readCache';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function isValidUUID(id: string | null | undefined): boolean {
@@ -196,6 +201,8 @@ export const authAdapter = {
     }
 
     supabase.auth.updateUser({ data: { avatar_id: avatarId } }).catch(() => {});
+    invalidateCachePrefix(`studentProfile:${uid}`);
+    invalidateCachePrefix('studentDirectory:');
   },
 
   async saveProfile(profile: UserProfile): Promise<void> {
@@ -248,6 +255,8 @@ export const authAdapter = {
         }
       })
       .catch(() => {});
+    invalidateCachePrefix(`studentProfile:${profile.uid}`);
+    invalidateCachePrefix('studentDirectory:');
   }
 };
 
@@ -436,6 +445,7 @@ export const classAdapter = {
       logger.adapter('error', 'Errore RPC set_active_class', { error: error.message });
       throw new Error(error.message);
     }
+    invalidateAllReadCaches();
   },
 
   async getUserMemberships(userId: string): Promise<UserMembership[]> {
@@ -593,11 +603,13 @@ export const classAdapter = {
     if (error) {
       throw new Error(error.message);
     }
+    invalidateCachePrefix('studentDirectory:');
   },
 
   async leaveClass(userId: string, classId: string): Promise<void> {
     if (!isSupabaseConfigured || !supabase || !isValidUUID(userId) || !isValidUUID(classId) || classId === 'cls-dev-test') {
       localStore.removeUserMembership(userId, classId);
+      invalidateAllReadCaches();
       return;
     }
 
@@ -610,6 +622,7 @@ export const classAdapter = {
     if (error) {
       throw new Error(error.message);
     }
+    invalidateAllReadCaches();
   },
 
   async updateClassSettings(
@@ -661,77 +674,80 @@ export const classAdapter = {
 // ============================================================================
 export const eventsAdapter = {
   async getEvents(classId: string, userId: string): Promise<CalendarEvent[]> {
-    if (!isSupabaseConfigured || !supabase || !classId || !isValidUUID(classId) || classId === 'cls-dev-test') {
-      return localStore.getEvents(classId, userId);
-    }
-
-    try {
-      let query = supabase.from('events').select('*, profiles(first_name, last_name)');
-      if (classId && userId && isValidUUID(classId) && isValidUUID(userId)) {
-        query = query.or(`class_id.eq.${classId},and(is_personal.eq.true,author_id.eq.${userId})`);
-      } else if (classId && isValidUUID(classId)) {
-        query = query.eq('class_id', classId);
-      } else if (userId && isValidUUID(userId)) {
-        query = query.eq('is_personal', true).eq('author_id', userId);
-      } else {
-        return [];
+    return cachedRead(`events:${classId || 'none'}:${userId || 'none'}`, async () => {
+      if (!isSupabaseConfigured || !supabase || !classId || !isValidUUID(classId) || classId === 'cls-dev-test') {
+        return localStore.getEvents(classId, userId);
       }
-      query = query.order('event_date', { ascending: true });
 
-      let rows: any[] | null = null;
-      const { data, error } = await query;
-
-      if (!error && data) {
-        rows = data as any[];
-      } else if (error) {
-        // Fallback retry without profiles join if PostgREST schema cache is refreshing
-        let fallbackQuery = supabase.from('events').select('*');
+      try {
+        let query = supabase.from('events').select('*, profiles(first_name, last_name)');
         if (classId && userId && isValidUUID(classId) && isValidUUID(userId)) {
-          fallbackQuery = fallbackQuery.or(`class_id.eq.${classId},and(is_personal.eq.true,author_id.eq.${userId})`);
+          query = query.or(`class_id.eq.${classId},and(is_personal.eq.true,author_id.eq.${userId})`);
         } else if (classId && isValidUUID(classId)) {
-          fallbackQuery = fallbackQuery.eq('class_id', classId);
+          query = query.eq('class_id', classId);
         } else if (userId && isValidUUID(userId)) {
-          fallbackQuery = fallbackQuery.eq('is_personal', true).eq('author_id', userId);
-        }
-        const fallbackRes = await fallbackQuery.order('event_date', { ascending: true });
-        if (!fallbackRes.error && fallbackRes.data) {
-          rows = fallbackRes.data as any[];
+          query = query.eq('is_personal', true).eq('author_id', userId);
         } else {
-          logger.adapter('warn', 'Errore recupero eventi cloud', { error: error.message });
           return [];
         }
-      }
-      if (!rows) return [];
+        query = query.order('event_date', { ascending: true });
 
-      return rows.map((e: any) => {
-        const fn = e.profiles?.first_name || '';
-        const ln = e.profiles?.last_name || '';
-        const authorName = `${fn} ${ln}`.trim() || 'Autore';
-        return {
-          id: e.id,
-          title: e.title,
-          subject: e.subject_name || undefined,
-          type: e.type,
-          date: e.event_date,
-          startTime: e.start_time,
-          endTime: e.end_time || undefined,
-          description: e.description || undefined,
-          teacher: e.teacher || undefined,
-          isPersonal: e.is_personal,
-          authorId: e.author_id,
-          authorName,
-          classId: e.class_id || undefined,
-          interrogationId: e.interrogation_id || undefined,
-          createdAt: e.created_at
-        };
-      });
-    } catch (err: any) {
-      logger.adapter('error', 'Eccezione recupero eventi cloud', { error: err?.message });
-      return [];
-    }
+        let rows: any[] | null = null;
+        const { data, error } = await query;
+
+        if (!error && data) {
+          rows = data as any[];
+        } else if (error) {
+          // Fallback retry without profiles join if PostgREST schema cache is refreshing
+          let fallbackQuery = supabase.from('events').select('*');
+          if (classId && userId && isValidUUID(classId) && isValidUUID(userId)) {
+            fallbackQuery = fallbackQuery.or(`class_id.eq.${classId},and(is_personal.eq.true,author_id.eq.${userId})`);
+          } else if (classId && isValidUUID(classId)) {
+            fallbackQuery = fallbackQuery.eq('class_id', classId);
+          } else if (userId && isValidUUID(userId)) {
+            fallbackQuery = fallbackQuery.eq('is_personal', true).eq('author_id', userId);
+          }
+          const fallbackRes = await fallbackQuery.order('event_date', { ascending: true });
+          if (!fallbackRes.error && fallbackRes.data) {
+            rows = fallbackRes.data as any[];
+          } else {
+            logger.adapter('warn', 'Errore recupero eventi cloud', { error: error.message });
+            return [];
+          }
+        }
+        if (!rows) return [];
+
+        return rows.map((e: any) => {
+          const fn = e.profiles?.first_name || '';
+          const ln = e.profiles?.last_name || '';
+          const authorName = `${fn} ${ln}`.trim() || 'Autore';
+          return {
+            id: e.id,
+            title: e.title,
+            subject: e.subject_name || undefined,
+            type: e.type,
+            date: e.event_date,
+            startTime: e.start_time,
+            endTime: e.end_time || undefined,
+            description: e.description || undefined,
+            teacher: e.teacher || undefined,
+            isPersonal: e.is_personal,
+            authorId: e.author_id,
+            authorName,
+            classId: e.class_id || undefined,
+            interrogationId: e.interrogation_id || undefined,
+            createdAt: e.created_at
+          };
+        });
+      } catch (err: any) {
+        logger.adapter('error', 'Eccezione recupero eventi cloud', { error: err?.message });
+        return [];
+      }
+    });
   },
 
   async addEvent(event: Omit<CalendarEvent, 'id' | 'createdAt'>): Promise<CalendarEvent> {
+    invalidateCachePrefix('events:');
     if (
       !isSupabaseConfigured ||
       !supabase ||
@@ -805,6 +821,7 @@ export const eventsAdapter = {
   },
 
   async deleteEvent(eventId: string): Promise<void> {
+    invalidateCachePrefix('events:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(eventId)) {
       localStore.deleteEvent(eventId);
       return;
@@ -838,6 +855,7 @@ export const eventsAdapter = {
   },
 
   async updateEvent(eventId: string, updates: Partial<CalendarEvent>): Promise<void> {
+    invalidateCachePrefix('events:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(eventId)) {
       localStore.updateEvent(eventId, updates);
       return;
@@ -883,15 +901,16 @@ export const eventsAdapter = {
 // ============================================================================
 export const interrogationsAdapter = {
   async getInterrogations(classId: string): Promise<Interrogation[]> {
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
-      return localStore.getInterrogations(classId);
-    }
+    return cachedRead(`interrogations:${classId || 'none'}`, async () => {
+      if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
+        return localStore.getInterrogations(classId);
+      }
 
-    try {
-      let rows: any[] | null = null;
-      const { data, error } = await supabase
-        .from('interrogations')
-        .select(`
+      try {
+        let rows: any[] | null = null;
+        const { data, error } = await supabase
+          .from('interrogations')
+          .select(`
           *,
           interrogation_volunteers (
             user_id,
@@ -901,107 +920,109 @@ export const interrogationsAdapter = {
             profiles (first_name, last_name, avatar_id)
           )
         `)
-        .eq('class_id', classId)
-        .order('interrogation_date', { ascending: true });
-
-      if (!error && data) {
-        rows = data as any[];
-      } else if (error) {
-        logger.adapter('warn', 'Fallback recupero interrogazioni cloud senza embed profiles', { error: error.message });
-        const { data: rawInters, error: interErr } = await supabase
-          .from('interrogations')
-          .select('*')
           .eq('class_id', classId)
           .order('interrogation_date', { ascending: true });
 
-        if (interErr || !rawInters) {
-          logger.adapter('warn', 'Errore recupero interrogazioni cloud', { error: interErr?.message || error.message });
-          return [];
-        }
-
-        const interIds = rawInters.map((i: any) => i.id).filter(isValidUUID);
-        const volsByInter = new Map<string, any[]>();
-
-        if (interIds.length > 0) {
-          const { data: rawVols } = await supabase
-            .from('interrogation_volunteers')
+        if (!error && data) {
+          rows = data as any[];
+        } else if (error) {
+          logger.adapter('warn', 'Fallback recupero interrogazioni cloud senza embed profiles', { error: error.message });
+          const { data: rawInters, error: interErr } = await supabase
+            .from('interrogations')
             .select('*')
-            .in('interrogation_id', interIds);
+            .eq('class_id', classId)
+            .order('interrogation_date', { ascending: true });
 
-          const volUserIds = Array.from(new Set((rawVols || []).map((v: any) => v.user_id).filter(isValidUUID)));
-          const profilesMap = new Map<string, any>();
-          if (volUserIds.length > 0) {
-            const { data: profs } = await supabase
-              .from('profiles')
-              .select('id, first_name, last_name, avatar_id')
-              .in('id', volUserIds);
-            (profs || []).forEach((p: any) => profilesMap.set(p.id, p));
+          if (interErr || !rawInters) {
+            logger.adapter('warn', 'Errore recupero interrogazioni cloud', { error: interErr?.message || error.message });
+            return [];
           }
 
-          (rawVols || []).forEach((v: any) => {
-            const list = volsByInter.get(v.interrogation_id) || [];
-            list.push({
-              ...v,
-              profiles: profilesMap.get(v.user_id) || null
+          const interIds = rawInters.map((i: any) => i.id).filter(isValidUUID);
+          const volsByInter = new Map<string, any[]>();
+
+          if (interIds.length > 0) {
+            const { data: rawVols } = await supabase
+              .from('interrogation_volunteers')
+              .select('*')
+              .in('interrogation_id', interIds);
+
+            const volUserIds = Array.from(new Set((rawVols || []).map((v: any) => v.user_id).filter(isValidUUID)));
+            const profilesMap = new Map<string, any>();
+            if (volUserIds.length > 0) {
+              const { data: profs } = await supabase
+                .from('profiles')
+                .select('id, first_name, last_name, avatar_id')
+                .in('id', volUserIds);
+              (profs || []).forEach((p: any) => profilesMap.set(p.id, p));
+            }
+
+            (rawVols || []).forEach((v: any) => {
+              const list = volsByInter.get(v.interrogation_id) || [];
+              list.push({
+                ...v,
+                profiles: profilesMap.get(v.user_id) || null
+              });
+              volsByInter.set(v.interrogation_id, list);
             });
-            volsByInter.set(v.interrogation_id, list);
-          });
+          }
+
+          rows = rawInters.map((item: any) => ({
+            ...item,
+            interrogation_volunteers: volsByInter.get(item.id) || []
+          }));
         }
+        if (!rows) return [];
 
-        rows = rawInters.map((item: any) => ({
-          ...item,
-          interrogation_volunteers: volsByInter.get(item.id) || []
-        }));
-      }
-      if (!rows) return [];
+        return rows.map((item: any) => {
+          const volunteersList = (item.interrogation_volunteers || []).map((v: any) => {
+            const fn = v.profiles?.first_name || '';
+            const ln = v.profiles?.last_name || '';
+            const full = formatVolunteerName(fn, ln);
+            return {
+              userId: v.user_id,
+              userName: full || 'Studente',
+              userAvatar: v.profiles?.avatar_id || 'avatar-blue',
+              timestamp: v.joined_at,
+              status: (v.status || 'VOLUNTEER') as any,
+              notes: v.notes || undefined
+            };
+          });
 
-      return rows.map((item: any) => {
-        const volunteersList = (item.interrogation_volunteers || []).map((v: any) => {
-          const fn = v.profiles?.first_name || '';
-          const ln = v.profiles?.last_name || '';
-          const full = formatVolunteerName(fn, ln);
+          const examinedIds = volunteersList
+            .filter((v: any) => v.status === 'EXAMINED')
+            .map((v: any) => v.userId);
+
           return {
-            userId: v.user_id,
-            userName: full || 'Studente',
-            userAvatar: v.profiles?.avatar_id || 'avatar-blue',
-            timestamp: v.joined_at,
-            status: (v.status || 'VOLUNTEER') as any,
-            notes: v.notes || undefined
+            id: item.id,
+            title: item.title,
+            subject: item.subject_name,
+            date: item.interrogation_date,
+            startTime: item.start_time,
+            endTime: item.end_time || '',
+            maxVolunteers: item.max_volunteers,
+            deadline: item.deadline || undefined,
+            status: item.status,
+            teacher: item.teacher || undefined,
+            notes: item.notes || undefined,
+            classId: item.class_id,
+            volunteers: volunteersList,
+            volunteerIds: volunteersList.map((v: any) => v.userId),
+            examinedStudentIds: examinedIds
           };
         });
-
-        const examinedIds = volunteersList
-          .filter((v: any) => v.status === 'EXAMINED')
-          .map((v: any) => v.userId);
-
-        return {
-          id: item.id,
-          title: item.title,
-          subject: item.subject_name,
-          date: item.interrogation_date,
-          startTime: item.start_time,
-          endTime: item.end_time || '',
-          maxVolunteers: item.max_volunteers,
-          deadline: item.deadline || undefined,
-          status: item.status,
-          teacher: item.teacher || undefined,
-          notes: item.notes || undefined,
-          classId: item.class_id,
-          volunteers: volunteersList,
-          volunteerIds: volunteersList.map((v: any) => v.userId),
-          examinedStudentIds: examinedIds
-        };
-      });
-    } catch (err: any) {
-      logger.adapter('error', 'Eccezione recupero interrogazioni cloud', { error: err?.message });
-      return [];
-    }
+      } catch (err: any) {
+        logger.adapter('error', 'Eccezione recupero interrogazioni cloud', { error: err?.message });
+        return [];
+      }
+    });
   },
 
   async createInterrogation(
     interrogation: Omit<Interrogation, 'id' | 'volunteers' | 'volunteerIds' | 'status'>,
     creatorUid: string
   ): Promise<Interrogation> {
+    invalidateCachePrefix('interrogations:');
     if (
       !isSupabaseConfigured ||
       !supabase ||
@@ -1069,6 +1090,7 @@ export const interrogationsAdapter = {
   },
 
   async updateInterrogationStatus(id: string, status: 'OPEN' | 'CLOSED'): Promise<void> {
+    invalidateCachePrefix('interrogations:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.updateInterrogationStatus(id, status);
       return;
@@ -1086,6 +1108,7 @@ export const interrogationsAdapter = {
   },
 
   async deleteInterrogation(id: string): Promise<void> {
+    invalidateCachePrefix('interrogations:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteInterrogation(id);
       return;
@@ -1124,6 +1147,7 @@ export const interrogationsAdapter = {
     interrogationId: string, 
     user: { uid: string; name: string; avatarId: string }
   ): Promise<{ success: boolean; message: string }> {
+    invalidateCachePrefix('interrogations:');
     logger.adapter('info', `Richiesta cambio volontario per interrogazione ${interrogationId}`, { userId: user.uid, userName: user.name });
 
     if (!isSupabaseConfigured || !supabase || !isValidUUID(interrogationId) || !isValidUUID(user.uid)) {
@@ -1261,6 +1285,7 @@ export const interrogationsAdapter = {
   },
 
   async updateInterrogation(id: string, updates: Partial<Interrogation>): Promise<void> {
+    invalidateCachePrefix('interrogations:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.updateInterrogation(id, updates);
       return;
@@ -1306,6 +1331,7 @@ export const interrogationsAdapter = {
     volunteers: VolunteerSlot[],
     classId?: string
   ): Promise<void> {
+    invalidateCachePrefix('interrogations:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(interrogationId)) {
       localStore.updateVolunteersList(interrogationId, volunteers);
       return;
@@ -1397,53 +1423,56 @@ export const interrogationsAdapter = {
 // ============================================================================
 export const noticesAdapter = {
   async getNotices(classId: string): Promise<Notice[]> {
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
-      return localStore.getNotices(classId);
-    }
+    return cachedRead(`notices:${classId || 'none'}`, async () => {
+      if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
+        return localStore.getNotices(classId);
+      }
 
-    try {
-      let rows: any[] | null = null;
-      const { data, error } = await supabase
-        .from('notices')
-        .select('*, profiles(first_name, last_name)')
-        .eq('class_id', classId)
-        .order('notice_date', { ascending: false });
-
-      if (!error && data) {
-        rows = data as any[];
-      } else if (error) {
-        const fallbackRes = await supabase
+      try {
+        let rows: any[] | null = null;
+        const { data, error } = await supabase
           .from('notices')
-          .select('*')
+          .select('*, profiles(first_name, last_name)')
           .eq('class_id', classId)
           .order('notice_date', { ascending: false });
-        if (!fallbackRes.error && fallbackRes.data) {
-          rows = fallbackRes.data as any[];
-        } else {
-          logger.adapter('warn', 'Errore recupero avvisi cloud', { error: error.message });
-          return [];
-        }
-      }
-      if (!rows) return [];
 
-      return rows.map((n: any) => ({
-        id: n.id,
-        title: n.title,
-        content: n.content,
-        date: n.notice_date,
-        priority: n.priority,
-        linkedEventId: n.linked_event_id || undefined,
-        authorName: n.profiles ? `${n.profiles.first_name} ${n.profiles.last_name}` : 'Docente',
-        classId: n.class_id,
-        createdAt: n.created_at
-      }));
-    } catch (err: any) {
-      logger.adapter('error', 'Eccezione recupero avvisi cloud', { error: err?.message });
-      return [];
-    }
+        if (!error && data) {
+          rows = data as any[];
+        } else if (error) {
+          const fallbackRes = await supabase
+            .from('notices')
+            .select('*')
+            .eq('class_id', classId)
+            .order('notice_date', { ascending: false });
+          if (!fallbackRes.error && fallbackRes.data) {
+            rows = fallbackRes.data as any[];
+          } else {
+            logger.adapter('warn', 'Errore recupero avvisi cloud', { error: error.message });
+            return [];
+          }
+        }
+        if (!rows) return [];
+
+        return rows.map((n: any) => ({
+          id: n.id,
+          title: n.title,
+          content: n.content,
+          date: n.notice_date,
+          priority: n.priority,
+          linkedEventId: n.linked_event_id || undefined,
+          authorName: n.profiles ? `${n.profiles.first_name} ${n.profiles.last_name}` : 'Docente',
+          classId: n.class_id,
+          createdAt: n.created_at
+        }));
+      } catch (err: any) {
+        logger.adapter('error', 'Eccezione recupero avvisi cloud', { error: err?.message });
+        return [];
+      }
+    });
   },
 
   async addNotice(notice: Omit<Notice, 'id'>, authorUid: string): Promise<Notice> {
+    invalidateCachePrefix('notices:');
     if (
       !isSupabaseConfigured ||
       !supabase ||
@@ -1495,6 +1524,7 @@ export const noticesAdapter = {
   },
 
   async deleteNotice(id: string): Promise<void> {
+    invalidateCachePrefix('notices:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteNotice(id);
       return;
@@ -1508,6 +1538,7 @@ export const noticesAdapter = {
   },
 
   async updateNotice(id: string, updates: { title?: string; content?: string; priority?: 'NORMAL' | 'HIGH'; date?: string }): Promise<void> {
+    invalidateCachePrefix('notices:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       const res = localStore.updateNotice(id, updates);
       if (!res) {
@@ -1547,74 +1578,76 @@ export const noticesAdapter = {
 // ============================================================================
 export const materialsAdapter = {
   async getMaterials(classId: string): Promise<MaterialItem[]> {
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
-      return localStore.getMaterials(classId);
-    }
+    return cachedRead(`materials:${classId || 'none'}`, async () => {
+      if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
+        return localStore.getMaterials(classId);
+      }
 
-    try {
-      let rows: any[] | null = null;
-      const { data, error } = await supabase
-        .from('materials')
-        .select('*, profiles(first_name, last_name)')
-        .eq('class_id', classId)
-        .order('material_date', { ascending: false });
-
-      if (!error && data) {
-        rows = data as any[];
-      } else if (error) {
-        const fallbackRes = await supabase
+      try {
+        let rows: any[] | null = null;
+        const { data, error } = await supabase
           .from('materials')
-          .select('*')
+          .select('*, profiles(first_name, last_name)')
           .eq('class_id', classId)
           .order('material_date', { ascending: false });
-        if (!fallbackRes.error && fallbackRes.data) {
-          rows = fallbackRes.data as any[];
-        } else {
-          logger.adapter('warn', 'Errore recupero materiali cloud', { error: error.message });
-          return [];
-        }
-      }
-      if (!rows) return [];
 
-      // Generate signed URLs for private bucket files
-      const items: MaterialItem[] = await Promise.all(
-        rows.map(async (m: any) => {
-          let downloadUrl = m.url;
-          if (m.storage_path) {
-            const { data: signed } = await supabase!.storage
-              .from('classhub_materials')
-              .createSignedUrl(m.storage_path, 3600); // 1 hour token
-            if (signed?.signedUrl) {
-              downloadUrl = signed.signedUrl;
-            }
+        if (!error && data) {
+          rows = data as any[];
+        } else if (error) {
+          const fallbackRes = await supabase
+            .from('materials')
+            .select('*')
+            .eq('class_id', classId)
+            .order('material_date', { ascending: false });
+          if (!fallbackRes.error && fallbackRes.data) {
+            rows = fallbackRes.data as any[];
+          } else {
+            logger.adapter('warn', 'Errore recupero materiali cloud', { error: error.message });
+            return [];
           }
+        }
+        if (!rows) return [];
 
-          const fn = m.profiles?.first_name || '';
-          const ln = m.profiles?.last_name || '';
-          const authorName = `${fn} ${ln}`.trim() || undefined;
+        // Generate signed URLs for private bucket files
+        const items: MaterialItem[] = await Promise.all(
+          rows.map(async (m: any) => {
+            let downloadUrl = m.url;
+            if (m.storage_path) {
+              const { data: signed } = await supabase!.storage
+                .from('classhub_materials')
+                .createSignedUrl(m.storage_path, 3600); // 1 hour token
+              if (signed?.signedUrl) {
+                downloadUrl = signed.signedUrl;
+              }
+            }
 
-          return {
-            id: m.id,
-            subject: m.subject_name,
-            title: m.title,
-            description: m.description || '',
-            url: downloadUrl || undefined,
-            fileData: undefined, // Storage URLs used instead of local Base64
-            fileName: m.file_name || undefined,
-            fileSize: m.file_size ? `${Math.round(m.file_size / 1024)} KB` : undefined,
-            fileType: m.file_type,
-            date: m.material_date,
-            authorName,
-            classId: m.class_id
-          };
-        })
-      );
+            const fn = m.profiles?.first_name || '';
+            const ln = m.profiles?.last_name || '';
+            const authorName = `${fn} ${ln}`.trim() || undefined;
 
-      return items;
-    } catch (err: any) {
-      logger.adapter('error', 'Eccezione recupero materiali cloud', { error: err?.message });
-      return [];
-    }
+            return {
+              id: m.id,
+              subject: m.subject_name,
+              title: m.title,
+              description: m.description || '',
+              url: downloadUrl || undefined,
+              fileData: undefined, // Storage URLs used instead of local Base64
+              fileName: m.file_name || undefined,
+              fileSize: m.file_size ? `${Math.round(m.file_size / 1024)} KB` : undefined,
+              fileType: m.file_type,
+              date: m.material_date,
+              authorName,
+              classId: m.class_id
+            };
+          })
+        );
+
+        return items;
+      } catch (err: any) {
+        logger.adapter('error', 'Eccezione recupero materiali cloud', { error: err?.message });
+        return [];
+      }
+    });
   },
 
   async uploadAndAddMaterial(
@@ -1622,6 +1655,7 @@ export const materialsAdapter = {
     fileObject?: File | Blob | null,
     uploaderUid?: string
   ): Promise<MaterialItem> {
+    invalidateCachePrefix('materials:');
     if (
       !isSupabaseConfigured ||
       !supabase ||
@@ -1711,6 +1745,7 @@ export const materialsAdapter = {
   },
 
   async deleteMaterial(id: string, _classId?: string): Promise<void> {
+    invalidateCachePrefix('materials:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteMaterial(id);
       return;
@@ -1741,40 +1776,43 @@ export const materialsAdapter = {
 // ============================================================================
 export const timetableAdapter = {
   async getTimetable(classId?: string): Promise<TimetableSlot[]> {
-    if (!isSupabaseConfigured || !supabase || !classId || !isValidUUID(classId) || classId === 'cls-dev-test') {
-      return localStore.getTimetable();
-    }
+    return cachedRead(`timetable:${classId || 'local'}`, async () => {
+      if (!isSupabaseConfigured || !supabase || !classId || !isValidUUID(classId) || classId === 'cls-dev-test') {
+        return localStore.getTimetable();
+      }
 
-    try {
-      const { data, error } = await supabase
-        .from('timetable_slots')
-        .select('*')
-        .eq('class_id', classId)
-        .order('day_of_week')
-        .order('hour');
+      try {
+        const { data, error } = await supabase
+          .from('timetable_slots')
+          .select('*')
+          .eq('class_id', classId)
+          .order('day_of_week')
+          .order('hour');
 
-      if (error) {
-        logger.adapter('warn', 'Errore recupero orario cloud', { error: error.message });
+        if (error) {
+          logger.adapter('warn', 'Errore recupero orario cloud', { error: error.message });
+          return [];
+        }
+        if (!data) return [];
+
+        return data.map((s: any) => ({
+          id: s.id,
+          dayOfWeek: s.day_of_week,
+          hour: s.hour,
+          timeRange: s.time_range,
+          subject: s.subject_name,
+          teacher: s.teacher || undefined,
+          room: s.room || undefined
+        }));
+      } catch (err: any) {
+        logger.adapter('error', 'Eccezione recupero orario cloud', { error: err?.message });
         return [];
       }
-      if (!data) return [];
-
-      return data.map((s: any) => ({
-        id: s.id,
-        dayOfWeek: s.day_of_week,
-        hour: s.hour,
-        timeRange: s.time_range,
-        subject: s.subject_name,
-        teacher: s.teacher || undefined,
-        room: s.room || undefined
-      }));
-    } catch (err: any) {
-      logger.adapter('error', 'Eccezione recupero orario cloud', { error: err?.message });
-      return [];
-    }
+    });
   },
 
   async updateTimetableSlot(slot: TimetableSlot, classId?: string): Promise<void> {
+    invalidateCachePrefix('timetable:');
     if (!isSupabaseConfigured || !supabase || !classId || !isValidUUID(classId) || classId === 'cls-dev-test') {
       localStore.updateTimetableSlot(slot);
       return;
@@ -1830,6 +1868,7 @@ export const timetableAdapter = {
   },
 
   async deleteTimetableSlot(id: string): Promise<void> {
+    invalidateCachePrefix('timetable:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteTimetableSlot(id);
       return;
@@ -1839,40 +1878,43 @@ export const timetableAdapter = {
   },
 
   async getSubjects(classId?: string): Promise<SubjectItem[]> {
-    if (!isSupabaseConfigured || !supabase || !classId || !isValidUUID(classId) || classId === 'cls-dev-test') {
-      return localStore.getSubjects(classId || 'cls-dev-test');
-    }
+    return cachedRead(`subjects:${classId || 'local'}`, async () => {
+      if (!isSupabaseConfigured || !supabase || !classId || !isValidUUID(classId) || classId === 'cls-dev-test') {
+        return localStore.getSubjects(classId || 'cls-dev-test');
+      }
 
-    try {
-      const { data, error } = await supabase
-        .from('subjects')
-        .select('*')
-        .eq('class_id', classId)
-        .order('name');
+      try {
+        const { data, error } = await supabase
+          .from('subjects')
+          .select('*')
+          .eq('class_id', classId)
+          .order('name');
 
-      if (error) {
-        logger.adapter('warn', 'Errore recupero materie cloud', { error: error.message });
+        if (error) {
+          logger.adapter('warn', 'Errore recupero materie cloud', { error: error.message });
+          return [];
+        }
+        if (!data) return [];
+
+        return data.map((s: any) => ({
+          id: s.id,
+          name: s.name,
+          category: s.category,
+          color: s.color,
+          defaultTeacher: s.default_teacher || undefined,
+          defaultRoom: s.default_room || undefined,
+          description: s.description || undefined,
+          classId: s.class_id
+        }));
+      } catch (err: any) {
+        logger.adapter('error', 'Eccezione recupero materie cloud', { error: err?.message });
         return [];
       }
-      if (!data) return [];
-
-      return data.map((s: any) => ({
-        id: s.id,
-        name: s.name,
-        category: s.category,
-        color: s.color,
-        defaultTeacher: s.default_teacher || undefined,
-        defaultRoom: s.default_room || undefined,
-        description: s.description || undefined,
-        classId: s.class_id
-      }));
-    } catch (err: any) {
-      logger.adapter('error', 'Eccezione recupero materie cloud', { error: err?.message });
-      return [];
-    }
+    });
   },
 
   async addSubject(item: Omit<SubjectItem, 'id'>, classId?: string): Promise<SubjectItem> {
+    invalidateCachePrefix('subjects:');
     const effectiveClassId = item.classId || classId;
     if (!isSupabaseConfigured || !supabase || !effectiveClassId || !isValidUUID(effectiveClassId) || effectiveClassId === 'cls-dev-test') {
       return localStore.addSubject(item);
@@ -1909,6 +1951,7 @@ export const timetableAdapter = {
   },
 
   async updateSubject(id: string, updates: Partial<SubjectItem>): Promise<void> {
+    invalidateCachePrefix('subjects:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.updateSubject(id, updates);
       return;
@@ -1930,6 +1973,7 @@ export const timetableAdapter = {
   },
 
   async deleteSubject(id: string): Promise<void> {
+    invalidateCachePrefix('subjects:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteSubject(id);
       return;
@@ -1945,15 +1989,16 @@ export const timetableAdapter = {
 // ============================================================================
 export const surveysAdapter = {
   async getSurveys(classId: string, _currentUserId?: string): Promise<Survey[]> {
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
-      return localStore.getSurveys(classId);
-    }
+    return cachedRead(`surveys:${classId || 'none'}`, async () => {
+      if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
+        return localStore.getSurveys(classId);
+      }
 
-    try {
-      let rows: any[] | null = null;
-      const { data, error } = await supabase
-        .from('surveys')
-        .select(`
+      try {
+        let rows: any[] | null = null;
+        const { data, error } = await supabase
+          .from('surveys')
+          .select(`
           *,
           profiles (first_name, last_name),
           survey_options (
@@ -1967,16 +2012,16 @@ export const surveysAdapter = {
             user_id
           )
         `)
-        .eq('class_id', classId)
-        .order('created_at', { ascending: false });
+          .eq('class_id', classId)
+          .order('created_at', { ascending: false });
 
-      if (!error && data) {
-        rows = data as any[];
-      } else if (error) {
-        logger.adapter('warn', 'Fallback recupero sondaggi cloud senza embed profiles', { error: error.message });
-        const fallbackRes = await supabase
-          .from('surveys')
-          .select(`
+        if (!error && data) {
+          rows = data as any[];
+        } else if (error) {
+          logger.adapter('warn', 'Fallback recupero sondaggi cloud senza embed profiles', { error: error.message });
+          const fallbackRes = await supabase
+            .from('surveys')
+            .select(`
             *,
             survey_options (
               id,
@@ -1989,59 +2034,61 @@ export const surveysAdapter = {
               user_id
             )
           `)
-          .eq('class_id', classId)
-          .order('created_at', { ascending: false });
+            .eq('class_id', classId)
+            .order('created_at', { ascending: false });
 
-        if (!fallbackRes.error && fallbackRes.data) {
-          rows = fallbackRes.data as any[];
-        } else {
-          logger.adapter('warn', 'Errore recupero sondaggi cloud', { error: error.message });
-          return [];
+          if (!fallbackRes.error && fallbackRes.data) {
+            rows = fallbackRes.data as any[];
+          } else {
+            logger.adapter('warn', 'Errore recupero sondaggi cloud', { error: error.message });
+            return [];
+          }
         }
+        if (!rows) return [];
+
+        return rows.map((s: any) => {
+          const votes = s.survey_votes || [];
+          const optionsList = (s.survey_options || [])
+            .sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+            .map((opt: any) => {
+              const optVotes = votes.filter((v: any) => v.option_id === opt.id);
+              return {
+                id: opt.id,
+                text: opt.text,
+                votesCount: optVotes.length,
+                votedUserIds: optVotes.map((v: any) => v.user_id)
+              };
+            });
+
+          const sFn = s.profiles?.first_name || '';
+          const sLn = s.profiles?.last_name || '';
+          const authorName = `${sFn} ${sLn}`.trim() || undefined;
+
+          return {
+            id: s.id,
+            title: s.title,
+            question: s.question,
+            options: optionsList,
+            status: s.status,
+            deadline: s.deadline || undefined,
+            createdAt: s.created_at,
+            totalVotes: votes.length,
+            authorName,
+            classId: s.class_id
+          };
+        });
+      } catch (err: any) {
+        logger.adapter('error', 'Eccezione recupero sondaggi cloud', { error: err?.message });
+        return [];
       }
-      if (!rows) return [];
-
-      return rows.map((s: any) => {
-        const votes = s.survey_votes || [];
-        const optionsList = (s.survey_options || [])
-          .sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-          .map((opt: any) => {
-            const optVotes = votes.filter((v: any) => v.option_id === opt.id);
-            return {
-              id: opt.id,
-              text: opt.text,
-              votesCount: optVotes.length,
-              votedUserIds: optVotes.map((v: any) => v.user_id)
-            };
-          });
-
-        const sFn = s.profiles?.first_name || '';
-        const sLn = s.profiles?.last_name || '';
-        const authorName = `${sFn} ${sLn}`.trim() || undefined;
-
-        return {
-          id: s.id,
-          title: s.title,
-          question: s.question,
-          options: optionsList,
-          status: s.status,
-          deadline: s.deadline || undefined,
-          createdAt: s.created_at,
-          totalVotes: votes.length,
-          authorName,
-          classId: s.class_id
-        };
-      });
-    } catch (err: any) {
-      logger.adapter('error', 'Eccezione recupero sondaggi cloud', { error: err?.message });
-      return [];
-    }
+    });
   },
 
   async addSurvey(
     survey: Omit<Survey, 'id' | 'createdAt' | 'totalVotes'>, 
     authorUid: string
   ): Promise<Survey> {
+    invalidateCachePrefix('surveys:');
     if (
       !isSupabaseConfigured ||
       !supabase ||
@@ -2121,6 +2168,7 @@ export const surveysAdapter = {
   },
 
   async voteSurvey(surveyId: string, optionId: string, userId: string): Promise<void> {
+    invalidateCachePrefix('surveys:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(surveyId) || !isValidUUID(optionId) || !isValidUUID(userId)) {
       localStore.voteSurvey(surveyId, optionId, userId);
       return;
@@ -2149,6 +2197,7 @@ export const surveysAdapter = {
   },
 
   async toggleSurveyStatus(surveyId: string, currentStatus?: 'OPEN' | 'CLOSED'): Promise<void> {
+    invalidateCachePrefix('surveys:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(surveyId)) {
       localStore.toggleSurveyStatus(surveyId);
       return;
@@ -2167,6 +2216,7 @@ export const surveysAdapter = {
   },
 
   async deleteSurvey(id: string): Promise<void> {
+    invalidateCachePrefix('surveys:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteSurvey(id);
       return;
@@ -2185,61 +2235,64 @@ export const surveysAdapter = {
 // ============================================================================
 export const representationAdapter = {
   async getRepresentationItems(classId: string): Promise<RepresentationItem[]> {
-    if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
-      return localStore.getRepresentationItems(classId);
-    }
+    return cachedRead(`representation:${classId || 'none'}`, async () => {
+      if (!isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test') {
+        return localStore.getRepresentationItems(classId);
+      }
 
-    try {
-      let rows: any[] | null = null;
-      const { data, error } = await supabase
-        .from('representation_items')
-        .select('*, profiles(first_name, last_name)')
-        .eq('class_id', classId)
-        .order('created_at', { ascending: false });
-
-      if (!error && data) {
-        rows = data as any[];
-      } else if (error) {
-        const fallbackRes = await supabase
+      try {
+        let rows: any[] | null = null;
+        const { data, error } = await supabase
           .from('representation_items')
-          .select('*')
+          .select('*, profiles(first_name, last_name)')
           .eq('class_id', classId)
           .order('created_at', { ascending: false });
-        if (!fallbackRes.error && fallbackRes.data) {
-          rows = fallbackRes.data as any[];
-        } else {
-          logger.adapter('warn', 'Errore recupero richieste rappresentanza cloud', { error: error.message });
-          return [];
+
+        if (!error && data) {
+          rows = data as any[];
+        } else if (error) {
+          const fallbackRes = await supabase
+            .from('representation_items')
+            .select('*')
+            .eq('class_id', classId)
+            .order('created_at', { ascending: false });
+          if (!fallbackRes.error && fallbackRes.data) {
+            rows = fallbackRes.data as any[];
+          } else {
+            logger.adapter('warn', 'Errore recupero richieste rappresentanza cloud', { error: error.message });
+            return [];
+          }
         }
+        if (!rows) return [];
+
+        return rows.map((item: any) => {
+          const rFn = item.profiles?.first_name || '';
+          const rLn = item.profiles?.last_name || '';
+          const authorName = `${rFn} ${rLn}`.trim() || undefined;
+
+          return {
+            id: item.id,
+            category: item.category,
+            title: item.title,
+            description: item.description,
+            status: item.status,
+            date: item.item_date,
+            authorName,
+            classId: item.class_id
+          };
+        });
+      } catch (err: any) {
+        logger.adapter('error', 'Eccezione recupero richieste rappresentanza cloud', { error: err?.message });
+        return [];
       }
-      if (!rows) return [];
-
-      return rows.map((item: any) => {
-        const rFn = item.profiles?.first_name || '';
-        const rLn = item.profiles?.last_name || '';
-        const authorName = `${rFn} ${rLn}`.trim() || undefined;
-
-        return {
-          id: item.id,
-          category: item.category,
-          title: item.title,
-          description: item.description,
-          status: item.status,
-          date: item.item_date,
-          authorName,
-          classId: item.class_id
-        };
-      });
-    } catch (err: any) {
-      logger.adapter('error', 'Eccezione recupero richieste rappresentanza cloud', { error: err?.message });
-      return [];
-    }
+    });
   },
 
   async addRepresentationItem(
     item: Omit<RepresentationItem, 'id'>, 
     authorUid: string
   ): Promise<RepresentationItem> {
+    invalidateCachePrefix('representation:');
     if (
       !isSupabaseConfigured ||
       !supabase ||
@@ -2290,6 +2343,7 @@ export const representationAdapter = {
   },
 
   async updateRepresentationStatus(id: string, status: RepresentationItem['status']): Promise<void> {
+    invalidateCachePrefix('representation:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.updateRepresentationStatus(id, status);
       return;
@@ -2307,6 +2361,7 @@ export const representationAdapter = {
   },
 
   async deleteRepresentationItem(id: string): Promise<void> {
+    invalidateCachePrefix('representation:');
     if (!isSupabaseConfigured || !supabase || !isValidUUID(id)) {
       localStore.deleteRepresentationItem(id);
       return;
@@ -2417,7 +2472,10 @@ export const studentProfileAdapter = {
   ): Promise<StudentProfileBundle> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
 
-    const useLocal = !isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud;
+    return cachedRead(
+      `studentProfile:${targetUserId}:${activeClassId || 'none'}`,
+      async () => {
+        const useLocal = !isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud;
 
     if (useLocal) {
       const user = localStore.getUser(targetUserId);
@@ -2663,6 +2721,9 @@ export const studentProfileAdapter = {
       logger.adapter('error', 'Errore caricamento profilo studente cloud', { error: err?.message });
       throw new Error(err?.message || 'Impossibile caricare il profilo studente.');
     }
+      },
+      15_000
+    );
   },
 
   async saveStudentDetails(
@@ -2672,6 +2733,8 @@ export const studentProfileAdapter = {
     updates: Partial<StudentPersonalDetails>
   ): Promise<StudentPersonalDetails> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    invalidateCachePrefix(`studentProfile:${targetUserId}`);
+    invalidateCachePrefix('studentDirectory:');
 
     if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud) {
       return localStore.upsertStudentPersonalDetails(targetUserId, updates, viewerUserId);
@@ -2784,6 +2847,8 @@ export const studentProfileAdapter = {
     updates: { firstName: string; lastName: string; avatarId?: string; email?: string }
   ): Promise<void> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    invalidateCachePrefix(`studentProfile:${targetUserId}`);
+    invalidateCachePrefix('studentDirectory:');
     const cleanFirst = updates.firstName.trim();
     const cleanLast = updates.lastName.trim();
     const cleanEmail = updates.email !== undefined ? updates.email.trim() : undefined;
@@ -2849,6 +2914,8 @@ export const studentProfileAdapter = {
     email: string
   ): Promise<string> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    invalidateCachePrefix(`studentProfile:${targetUserId}`);
+    invalidateCachePrefix('studentDirectory:');
     const cleanEmail = email.trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       throw new Error('Inserisci un indirizzo email valido.');
@@ -2887,6 +2954,8 @@ export const studentProfileAdapter = {
     contact: Omit<StudentFamilyContact, 'id' | 'studentId'> & { id?: string }
   ): Promise<StudentFamilyContact> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    invalidateCachePrefix(`studentProfile:${targetUserId}`);
+    invalidateCachePrefix('studentDirectory:');
 
     if (!contact.firstName.trim()) {
       throw new Error('Inserisci almeno il nome del referente familiare.');
@@ -2972,6 +3041,8 @@ export const studentProfileAdapter = {
     contactId: string
   ): Promise<void> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    invalidateCachePrefix(`studentProfile:${targetUserId}`);
+    invalidateCachePrefix('studentDirectory:');
     localStore.deleteStudentFamilyContact(targetUserId, contactId);
 
     if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || !isValidUUID(contactId)) {
@@ -2996,6 +3067,7 @@ export const studentProfileAdapter = {
     info: Partial<StudentSensitiveInfo>
   ): Promise<StudentSensitiveInfo> {
     assertCanAccessStudentProfile(targetUserId, viewerUserId, viewerRole);
+    invalidateCachePrefix(`studentProfile:${targetUserId}`);
     const localSaved = localStore.upsertStudentSensitiveInfo(targetUserId, info, viewerUserId);
 
     if (!isSupabaseConfigured || !supabase || !isValidUUID(targetUserId) || studentTablesMissingInCloud) {
@@ -3080,7 +3152,8 @@ export const studentProfileAdapter = {
       throw new Error('Area riservata: solo gli Admin di classe possono consultare l\'elenco profili studenti.');
     }
 
-    const members = await classAdapter.getMembersOfClass(classId);
+    return cachedRead(`studentDirectory:${classId || 'none'}:${viewerRole}`, async () => {
+      const members = await classAdapter.getMembersOfClass(classId);
     if (members.length === 0) return [];
 
     const useLocal = !isSupabaseConfigured || !supabase || !isValidUUID(classId) || classId === 'cls-dev-test' || studentTablesMissingInCloud;
@@ -3257,6 +3330,206 @@ export const studentProfileAdapter = {
           })
         };
       });
+    }
+    }, 15_000);
+  },
+
+  /**
+   * Admin-only batch export of complete StudentProfileBundle records for all members of a class.
+   * Uses parallel batch queries (.in) instead of N+1 per-student fetches, and respects includeSensitive opt-in.
+   */
+  async getClassStudentProfilesExport(
+    classId: string,
+    viewerRole: UserRole,
+    includeSensitive = false,
+    className?: string | null
+  ): Promise<StudentProfileBundle[]> {
+    if (viewerRole !== 'ADMIN') {
+      throw new Error('Area riservata: solo gli Admin di classe possono esportare tutti i profili studenti.');
+    }
+
+    const members = await classAdapter.getMembersOfClass(classId);
+    if (members.length === 0) return [];
+
+    const buildLocalBundle = (m: (typeof members)[number]): StudentProfileBundle => {
+      const localUser = localStore.getUser(m.userId);
+      const firstName = !isPlaceholderFirstName(m.firstName)
+        ? m.firstName
+        : !isPlaceholderFirstName(localUser?.firstName)
+          ? localUser!.firstName
+          : m.firstName || 'Studente';
+      const cleanLast = !isPlaceholderLastName(m.lastName)
+        ? m.lastName
+        : !isPlaceholderLastName(localUser?.lastName)
+          ? localUser!.lastName
+          : '';
+      const details = localStore.getStudentPersonalDetails(m.userId);
+      const familyContacts = localStore.getStudentFamilyContacts(m.userId);
+      const sensitiveInfo = includeSensitive
+        ? localStore.getStudentSensitiveInfo(m.userId)
+        : null;
+      const email = m.email || localUser?.email || '';
+      const completion = calculateProfileCompletion({
+        firstName,
+        lastName: cleanLast,
+        email,
+        details,
+        familyContacts,
+        sensitiveInfo
+      });
+
+      return {
+        userId: m.userId,
+        firstName,
+        lastName: cleanLast,
+        fullName: `${firstName} ${cleanLast}`.trim(),
+        email,
+        avatarId: m.avatarId || localUser?.avatarId || 'avatar-blue',
+        role: m.role,
+        classId,
+        className: className || localUser?.className || null,
+        details,
+        familyContacts,
+        sensitiveInfo,
+        completion
+      };
+    };
+
+    const useLocal =
+      !isSupabaseConfigured ||
+      !supabase ||
+      !isValidUUID(classId) ||
+      classId === 'cls-dev-test' ||
+      studentTablesMissingInCloud;
+
+    if (useLocal) {
+      return members
+        .map(buildLocalBundle)
+        .sort((a, b) => a.fullName.localeCompare(b.fullName, 'it'));
+    }
+
+    try {
+      const userIds = members.map((m) => m.userId).filter(isValidUUID);
+      if (userIds.length === 0) {
+        return members
+          .map(buildLocalBundle)
+          .sort((a, b) => a.fullName.localeCompare(b.fullName, 'it'));
+      }
+
+      const [profilesRes, familyRes, sensitiveRes] = await Promise.all([
+        supabase!.from('student_profiles').select('*').in('user_id', userIds),
+        supabase!
+          .from('student_family_contacts')
+          .select('*')
+          .in('student_id', userIds)
+          .order('is_primary', { ascending: false })
+          .order('created_at', { ascending: true }),
+        includeSensitive
+          ? supabase!.from('student_sensitive_info').select('*').in('user_id', userIds)
+          : Promise.resolve({ data: [], error: null })
+      ]);
+
+      if (
+        isSchemaCacheError(profilesRes.error) ||
+        isSchemaCacheError(familyRes.error) ||
+        (includeSensitive && isSchemaCacheError(sensitiveRes.error))
+      ) {
+        studentTablesMissingInCloud = true;
+        return members
+          .map(buildLocalBundle)
+          .sort((a, b) => a.fullName.localeCompare(b.fullName, 'it'));
+      }
+
+      const detailsByUser = new Map<string, any>();
+      ((profilesRes.data as any[]) || []).forEach((r) => detailsByUser.set(r.user_id, r));
+
+      const familyByStudent = new Map<string, StudentFamilyContact[]>();
+      ((familyRes.data as any[]) || []).forEach((r) => {
+        const list = familyByStudent.get(r.student_id) || [];
+        list.push(mapFamilyRow(r));
+        familyByStudent.set(r.student_id, list);
+      });
+
+      const sensitiveByUser = new Map<string, StudentSensitiveInfo>();
+      if (includeSensitive && !sensitiveRes.error) {
+        ((sensitiveRes.data as any[]) || []).forEach((r) => {
+          sensitiveByUser.set(r.user_id, {
+            userId: r.user_id,
+            allergies: r.allergies || undefined,
+            medicalNotes: r.medical_notes || undefined,
+            importantNotes: r.important_notes || undefined,
+            updatedBy: r.updated_by || undefined,
+            updatedAt: r.updated_at || undefined
+          });
+        });
+      }
+
+      return members
+        .map((m) => {
+          const localUser = localStore.getUser(m.userId);
+          const firstName = !isPlaceholderFirstName(m.firstName)
+            ? m.firstName
+            : !isPlaceholderFirstName(localUser?.firstName)
+              ? localUser!.firstName
+              : m.firstName || 'Studente';
+          const cleanLast = !isPlaceholderLastName(m.lastName)
+            ? m.lastName
+            : !isPlaceholderLastName(localUser?.lastName)
+              ? localUser!.lastName
+              : '';
+          const email = m.email || localUser?.email || '';
+
+          const localDetails = localStore.getStudentPersonalDetails(m.userId);
+          const rawDetails = detailsByUser.get(m.userId);
+          const details = profilesRes.error
+            ? localDetails
+            : mergeDetailsRows(m.userId, rawDetails, localDetails);
+
+          const localFamily = localStore.getStudentFamilyContacts(m.userId);
+          const cloudFamily = familyByStudent.get(m.userId) || [];
+          const familyContacts = familyRes.error
+            ? localFamily
+            : cloudFamily.length > 0
+              ? cloudFamily
+              : localFamily;
+
+          const sensitiveInfo = includeSensitive
+            ? sensitiveByUser.get(m.userId) || localStore.getStudentSensitiveInfo(m.userId) || null
+            : null;
+
+          const completion = calculateProfileCompletion({
+            firstName,
+            lastName: cleanLast,
+            email,
+            details,
+            familyContacts,
+            sensitiveInfo
+          });
+
+          return {
+            userId: m.userId,
+            firstName,
+            lastName: cleanLast,
+            fullName: `${firstName} ${cleanLast}`.trim(),
+            email,
+            avatarId: m.avatarId || localUser?.avatarId || 'avatar-blue',
+            role: m.role,
+            classId,
+            className: className || localUser?.className || null,
+            details,
+            familyContacts,
+            sensitiveInfo,
+            completion
+          };
+        })
+        .sort((a, b) => a.fullName.localeCompare(b.fullName, 'it'));
+    } catch (err: any) {
+      logger.adapter('warn', 'Errore esportazione batch profili studenti cloud', {
+        error: err?.message
+      });
+      return members
+        .map(buildLocalBundle)
+        .sort((a, b) => a.fullName.localeCompare(b.fullName, 'it'));
     }
   }
 };

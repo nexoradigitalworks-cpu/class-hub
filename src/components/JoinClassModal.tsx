@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { X, Users, ArrowRight, Loader2, Key, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { ModalPortal } from './ui/ModalPortal';
+import { validateRequired } from '../utils/formValidation';
 
 interface JoinClassModalProps {
   isOpen: boolean;
@@ -14,12 +16,12 @@ export const JoinClassModal: React.FC<JoinClassModalProps> = ({ isOpen, onClose,
   const [classCode, setClassCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  if (!isOpen) return null;
+  const [codeError, setCodeError] = useState<string | null>(null);
 
   const handleClose = () => {
     setClassCode('');
     setError(null);
+    setCodeError(null);
     onClose();
   };
 
@@ -27,12 +29,13 @@ export const JoinClassModal: React.FC<JoinClassModalProps> = ({ isOpen, onClose,
     e.preventDefault();
     setError(null);
 
-    const cleanCode = classCode.trim().toUpperCase();
-    if (!cleanCode) {
-      setError('Inserisci il codice della classe.');
+    const errMsg = validateRequired(classCode, 'il codice della classe');
+    if (errMsg) {
+      setCodeError(errMsg);
       return;
     }
 
+    const cleanCode = classCode.trim().toUpperCase();
     try {
       setLoading(true);
       const res = await joinClass(cleanCode);
@@ -48,7 +51,7 @@ export const JoinClassModal: React.FC<JoinClassModalProps> = ({ isOpen, onClose,
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+    <ModalPortal isOpen={isOpen} onClose={handleClose}>
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -56,8 +59,10 @@ export const JoinClassModal: React.FC<JoinClassModalProps> = ({ isOpen, onClose,
         className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-200 relative overflow-hidden"
       >
         <button
+          type="button"
           onClick={handleClose}
           className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+          aria-label="Chiudi"
         >
           <X className="w-5 h-5" />
         </button>
@@ -80,7 +85,7 @@ export const JoinClassModal: React.FC<JoinClassModalProps> = ({ isOpen, onClose,
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 Codice classe
@@ -89,19 +94,32 @@ export const JoinClassModal: React.FC<JoinClassModalProps> = ({ isOpen, onClose,
                 <input
                   type="text"
                   value={classCode}
-                  onChange={(e) => setClassCode(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setClassCode(e.target.value.toUpperCase());
+                    if (codeError) setCodeError(null);
+                  }}
                   placeholder="Es. CLS-ABC12"
                   maxLength={14}
-                  required
                   disabled={loading}
                   autoFocus
-                  className="block w-full min-w-0 max-w-full box-border min-h-[48px] pl-10 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl text-base sm:text-lg font-mono font-bold tracking-widest text-slate-900 placeholder:text-slate-300 placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-center uppercase transition"
+                  className={`block w-full min-w-0 max-w-full box-border min-h-[48px] pl-10 pr-10 py-3 bg-slate-50 border rounded-xl text-base sm:text-lg font-mono font-bold tracking-widest text-slate-900 placeholder:text-slate-300 placeholder:tracking-normal focus:outline-none focus:ring-2 text-center uppercase transition ${
+                    codeError
+                      ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-200 focus:ring-blue-500/20 focus:border-blue-500'
+                  }`}
                 />
                 <Key className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
-              <p className="text-[11px] text-slate-400 mt-1.5 text-center">
-                Chiedi il codice al tuo rappresentante o capoclasse.
-              </p>
+              {codeError ? (
+                <p className="text-[11px] font-medium text-rose-600 mt-1.5 flex items-center justify-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  <span>{codeError}</span>
+                </p>
+              ) : (
+                <p className="text-[11px] text-slate-400 mt-1.5 text-center">
+                  Chiedi il codice al tuo rappresentante o capoclasse.
+                </p>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-2">
@@ -115,7 +133,7 @@ export const JoinClassModal: React.FC<JoinClassModalProps> = ({ isOpen, onClose,
               </button>
               <button
                 type="submit"
-                disabled={loading || !classCode.trim()}
+                disabled={loading}
                 className="px-5 py-2.5 bg-[#2563EB] hover:bg-blue-700 text-white font-semibold rounded-xl text-xs transition shadow-sm shadow-blue-500/20 flex items-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 {loading ? (
@@ -134,6 +152,6 @@ export const JoinClassModal: React.FC<JoinClassModalProps> = ({ isOpen, onClose,
           </form>
         </div>
       </motion.div>
-    </div>
+    </ModalPortal>
   );
 };

@@ -189,14 +189,17 @@ export const AccountPage: React.FC = () => {
           </div>
         </div>
 
-        <form onSubmit={handleSaveName} className="space-y-4">
+        <form noValidate onSubmit={handleSaveName} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 [&>*]:min-w-0">
             <div className="w-full min-w-0">
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">Nome</label>
               <input
                 type="text"
                 value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
+                onChange={(e) => {
+                  setFirstName(e.target.value);
+                  if (nameError) setNameError(null);
+                }}
                 required
                 className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 rounded-xl border border-slate-200/90 text-base sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 transition"
                 placeholder="Il tuo nome"

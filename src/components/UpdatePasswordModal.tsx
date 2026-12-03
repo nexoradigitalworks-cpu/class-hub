@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { GraduationCap, Eye, EyeOff, Loader2, AlertCircle, CheckCircle2, Lock, ArrowRight } from 'lucide-react';
+import { motion } from 'motion/react';
+import { Eye, EyeOff, Loader2, AlertCircle, CheckCircle2, Lock, ArrowRight } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { ModalPortal } from './ui/ModalPortal';
 
 interface UpdatePasswordModalProps {
   onSuccess: () => void;
@@ -14,24 +15,26 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ password?: string | null; confirmPassword?: string | null }>({});
   const [success, setSuccess] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!password || !confirmPassword) {
-      setError('Inserisci la nuova password in entrambi i campi.');
-      return;
-    }
+    const passErr = !password
+      ? 'Inserisci la nuova password.'
+      : password.length < 6
+        ? 'La nuova password deve contenere almeno 6 caratteri.'
+        : null;
+    const confErr = !confirmPassword
+      ? 'Ripeti la nuova password.'
+      : password && password !== confirmPassword
+        ? 'Le due password non coincidono.'
+        : null;
 
-    if (password.length < 6) {
-      setError('La nuova password deve contenere almeno 6 caratteri.');
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      setError('Le due password non coincidono.');
+    if (passErr || confErr) {
+      setFieldErrors({ password: passErr, confirmPassword: confErr });
       return;
     }
 
@@ -62,7 +65,7 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+    <ModalPortal isOpen={true} closeOnBackdrop={false} closeOnEscape={false}>
       <motion.div
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
@@ -96,7 +99,7 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
         )}
 
         {!success && (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div className="w-full min-w-0">
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Nuova Password
@@ -105,11 +108,17 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: null }));
+                  }}
                   placeholder="Almeno 6 caratteri"
-                  required
                   disabled={loading}
-                  className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3.5 pr-10 py-2 bg-slate-50/70 border border-slate-200 rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className={`block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3.5 pr-10 py-2 bg-slate-50/70 border rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
+                    fieldErrors.password
+                      ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-200 focus:ring-blue-500/20 focus:border-blue-500'
+                  }`}
                 />
                 <button
                   type="button"
@@ -120,6 +129,12 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              {fieldErrors.password && (
+                <p className="text-[11px] font-medium text-rose-600 mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  <span>{fieldErrors.password}</span>
+                </p>
+              )}
             </div>
 
             <div className="w-full min-w-0">
@@ -130,11 +145,17 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
                 <input
                   type={showConfirmPassword ? 'text' : 'password'}
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (fieldErrors.confirmPassword) setFieldErrors((p) => ({ ...p, confirmPassword: null }));
+                  }}
                   placeholder="Ripeti la nuova password"
-                  required
                   disabled={loading}
-                  className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3.5 pr-10 py-2 bg-slate-50/70 border border-slate-200 rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className={`block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] pl-3.5 pr-10 py-2 bg-slate-50/70 border rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
+                    fieldErrors.confirmPassword
+                      ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-200 focus:ring-blue-500/20 focus:border-blue-500'
+                  }`}
                 />
                 <button
                   type="button"
@@ -145,6 +166,12 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
                   {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              {fieldErrors.confirmPassword && (
+                <p className="text-[11px] font-medium text-rose-600 mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  <span>{fieldErrors.confirmPassword}</span>
+                </p>
+              )}
             </div>
 
             <button
@@ -167,6 +194,6 @@ export const UpdatePasswordModal: React.FC<UpdatePasswordModalProps> = ({ onSucc
           </form>
         )}
       </motion.div>
-    </div>
+    </ModalPortal>
   );
 };

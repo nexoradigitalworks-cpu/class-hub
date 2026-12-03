@@ -3,9 +3,11 @@ import { useAuth } from '../context/AuthContext';
 import { materialsAdapter, timetableAdapter } from '../services/adapters';
 import { X, BookOpen, Upload, FileText, Image, AlertCircle } from 'lucide-react';
 import { FormSelect } from './ui/FormSelect';
-import { FILE_FORMAT_OPTIONS, formatSubjectToOption } from '../utils/dropdownPresets';
+import { FILE_FORMAT_OPTIONS, SUBJECT_OPTIONS, formatSubjectToOption } from '../utils/dropdownPresets';
 import { SubjectItem } from '../types';
 import { SelectOption } from './ui/CustomSelect';
+import { ModalPortal } from './ui/ModalPortal';
+import { validateRequired, validateUrl } from '../utils/formValidation';
 
 interface Props {
   isOpen: boolean;
@@ -13,9 +15,12 @@ interface Props {
   onCreated?: () => void;
 }
 
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
 export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreated }) => {
-  const { profile } = useAuth();
+  const { profile, activeClassId, currentClass } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const targetClassId = activeClassId || profile?.classId || profile?.activeClassId || currentClass?.id || '';
 
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
   const [subject, setSubject] = useState('Matematica');
@@ -23,32 +28,46 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
   const [description, setDescription] = useState('');
   const [url, setUrl] = useState('');
   const [fileType, setFileType] = useState<'PDF' | 'PNG' | 'DOC' | 'SLIDES' | 'LINK'>('PDF');
-  
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [localFileName, setLocalFileName] = useState<string | null>(null);
   const [localFileSize, setLocalFileSize] = useState<string | null>(null);
   const [localFileData, setLocalFileData] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ title?: string | null; url?: string | null }>({});
 
   useEffect(() => {
-    if (isOpen) {
-      setError(null);
-      timetableAdapter.getSubjects(profile?.classId || '').then((classSubs) => {
-        setSubjects(classSubs);
-        if (classSubs.length > 0 && !classSubs.some(s => s.name === subject)) {
-          setSubject(classSubs[0].name);
-        }
-      });
-    }
-  }, [isOpen, profile?.classId]);
+    if (!isOpen) return;
+    setError(null);
+    setFieldErrors({});
+    timetableAdapter.getSubjects(targetClassId).then((classSubs) => {
+      setSubjects(classSubs);
+      if (classSubs.length > 0) {
+        setSubject((prev) => (classSubs.some((s) => s.name === prev) ? prev : classSubs[0].name));
+      }
+    });
+  }, [isOpen, targetClassId]);
 
-  if (!isOpen || !profile) return null;
+  const handleClearFile = () => {
+    setSelectedFile(null);
+    setLocalFileName(null);
+    setLocalFileSize(null);
+    setLocalFileData(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (file.size > MAX_FILE_BYTES) {
+      handleClearFile();
+      setError('Il file supera la dimensione massima consentita di 10 MB.');
+      return;
+    }
+
+    setError(null);
     setSelectedFile(file);
     const isPdf = file.type === 'application/pdf' || file.name.endsWith('.pdf');
     const isImage = file.type.startsWith('image/');
@@ -62,12 +81,12 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
       : `${Math.round(file.size / 1024)} KB`;
     setLocalFileSize(sizeStr);
 
-    if (!title) {
+    if (!title.trim()) {
       const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/_/g, ' ');
       setTitle(cleanName);
+      setFieldErrors((p) => ({ ...p, title: null }));
     }
 
-    // Keep base64 only as local fallback
     const reader = new FileReader();
     reader.onload = () => {
       setLocalFileData(reader.result as string);
@@ -75,21 +94,25 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
     reader.readAsDataURL(file);
   };
 
-  const handleClearFile = () => {
-    setSelectedFile(null);
-    setLocalFileName(null);
-    setLocalFileSize(null);
-    setLocalFileData(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!profile) return;
     setError(null);
-    if (!title.trim()) {
-      setError('Inserisci il titolo del materiale.');
+
+    const titleErr = validateRequired(title, 'il titolo del materiale');
+    const needsUrl = fileType === 'LINK' && !selectedFile;
+    const urlErr = url.trim() || needsUrl ? validateUrl(url, needsUrl) : null;
+
+    if (titleErr || urlErr) {
+      setFieldErrors({ title: titleErr, url: urlErr });
       return;
     }
+
+    const normalizedUrl = url.trim()
+      ? (url.trim().startsWith('http://') || url.trim().startsWith('https://')
+          ? url.trim()
+          : `https://${url.trim()}`)
+      : undefined;
 
     try {
       setIsUploading(true);
@@ -97,15 +120,15 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
         {
           subject,
           title: title.trim(),
-          description,
-          url: url || undefined,
+          description: description.trim(),
+          url: normalizedUrl,
           fileData: localFileData || undefined,
           fileName: localFileName || undefined,
           fileSize: localFileSize || undefined,
           fileType,
           date: new Date().toISOString().split('T')[0],
           authorName: `${profile.firstName} ${profile.lastName}`,
-          classId: profile.classId || undefined
+          classId: targetClassId || undefined
         },
         selectedFile,
         profile.uid
@@ -118,18 +141,18 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
       onCreated?.();
       onClose();
     } catch (err: any) {
-      setError(err.message || 'Errore nel salvataggio del materiale.');
+      setError(err?.message || 'Errore nel salvataggio del materiale.');
     } finally {
       setIsUploading(false);
     }
   };
 
-  const subjectOptions: SelectOption[] = subjects.map(formatSubjectToOption);
+  const subjectOptions: SelectOption[] =
+    subjects.length > 0 ? subjects.map(formatSubjectToOption) : SUBJECT_OPTIONS;
 
   return (
-    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <ModalPortal isOpen={isOpen && Boolean(profile)} onClose={onClose}>
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200/90 max-h-[92vh] overflow-y-auto">
-        {/* Modal Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <div>
             <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
@@ -137,10 +160,15 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
               <span>Carica Dispensa o Materiale</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Supporta caricamento locale di file PDF e immagini PNG/JPG o link online.
+              Supporta caricamento di file PDF e immagini PNG/JPG fino a 10MB o link online.
             </p>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+            aria-label="Chiudi"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -152,8 +180,7 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-4">
-          
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 pt-4">
           {/* File Upload Zone */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -210,7 +237,6 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
             )}
           </div>
 
-          {/* Grid: Materia & Formato */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 [&>*]:min-w-0">
             <div className="w-full min-w-0">
               <FormSelect
@@ -239,23 +265,50 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
             </label>
             <input
               type="text"
-              required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 shadow-2xs"
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (fieldErrors.title) setFieldErrors((p) => ({ ...p, title: null }));
+              }}
+              className={`block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 shadow-2xs ${
+                fieldErrors.title
+                  ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                  : 'border-slate-200 focus:ring-cyan-500/20 focus:border-cyan-500'
+              }`}
               placeholder="Es. Formulario Completo Limiti e Continuità"
             />
+            {fieldErrors.title && (
+              <p className="text-[11px] font-medium text-rose-600 mt-1 flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{fieldErrors.title}</span>
+              </p>
+            )}
           </div>
 
           <div className="w-full min-w-0">
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">Link Drive o Web alternativo (opzionale)</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Link Drive o Web {fileType === 'LINK' && !selectedFile ? <span className="text-red-500">*</span> : '(opzionale)'}
+            </label>
             <input
               type="url"
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 shadow-2xs"
+              onChange={(e) => {
+                setUrl(e.target.value);
+                if (fieldErrors.url) setFieldErrors((p) => ({ ...p, url: null }));
+              }}
+              className={`block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 shadow-2xs ${
+                fieldErrors.url
+                  ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                  : 'border-slate-200 focus:ring-cyan-500/20 focus:border-cyan-500'
+              }`}
               placeholder="https://drive.google.com/..."
             />
+            {fieldErrors.url && (
+              <p className="text-[11px] font-medium text-rose-600 mt-1 flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{fieldErrors.url}</span>
+              </p>
+            )}
           </div>
 
           <div className="w-full min-w-0">
@@ -287,6 +340,6 @@ export const CreateMaterialModal: React.FC<Props> = ({ isOpen, onClose, onCreate
           </div>
         </form>
       </div>
-    </div>
+    </ModalPortal>
   );
 };

@@ -8,6 +8,9 @@ import { timetableAdapter } from '../services/adapters';
 import { COLOR_PALETTES } from '../utils/theme';
 import { FormSelect } from './ui/FormSelect';
 import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmContext';
+import { ModalPortal } from './ui/ModalPortal';
+import { validateRequired } from '../utils/formValidation';
 
 interface Props {
   isOpen: boolean;
@@ -30,7 +33,10 @@ export const SubjectManagerModal: React.FC<Props> = ({
   classId,
   onSubjectChanged
 }) => {
-  const { isController, isAdmin } = useAuth();
+  const { isController, isAdmin, activeClassId, currentClass, profile } = useAuth();
+  const { confirmAction } = useConfirm();
+  const effectiveClassId = classId || activeClassId || currentClass?.id || profile?.activeClassId || profile?.classId || '';
+
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -42,9 +48,10 @@ export const SubjectManagerModal: React.FC<Props> = ({
   const [defaultRoom, setDefaultRoom] = useState('');
   const [description, setDescription] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
 
   const loadSubjects = async () => {
-    const list = await timetableAdapter.getSubjects(classId);
+    const list = await timetableAdapter.getSubjects(effectiveClassId);
     setSubjects(list);
   };
 
@@ -53,7 +60,7 @@ export const SubjectManagerModal: React.FC<Props> = ({
       loadSubjects();
       resetForm();
     }
-  }, [isOpen, classId]);
+  }, [isOpen, effectiveClassId]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -64,9 +71,8 @@ export const SubjectManagerModal: React.FC<Props> = ({
     setDefaultRoom('');
     setDescription('');
     setErrorMsg(null);
+    setNameError(null);
   };
-
-  if (!isOpen) return null;
 
   const handleStartEdit = (sub: SubjectItem) => {
     if (!isController) return;
@@ -87,16 +93,16 @@ export const SubjectManagerModal: React.FC<Props> = ({
       return;
     }
 
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setErrorMsg('Inserisci il nome della materia.');
+    const reqErr = validateRequired(name, 'il nome della materia');
+    if (reqErr) {
+      setNameError(reqErr);
       return;
     }
 
-    // Check duplicate name
+    const trimmed = name.trim();
     const exists = subjects.some(s => s.name.toLowerCase() === trimmed.toLowerCase() && s.id !== editingId);
     if (exists) {
-      setErrorMsg('Esiste già una materia con questo nome.');
+      setNameError('Esiste già una materia con questo nome.');
       return;
     }
 
@@ -109,7 +115,7 @@ export const SubjectManagerModal: React.FC<Props> = ({
           defaultTeacher: defaultTeacher.trim() || undefined,
           defaultRoom: defaultRoom.trim() || undefined,
           description: description.trim() || undefined,
-          classId
+          classId: effectiveClassId || undefined
         });
       } else {
         await timetableAdapter.addSubject({
@@ -119,8 +125,8 @@ export const SubjectManagerModal: React.FC<Props> = ({
           defaultTeacher: defaultTeacher.trim() || undefined,
           defaultRoom: defaultRoom.trim() || undefined,
           description: description.trim() || undefined,
-          classId
-        }, classId);
+          classId: effectiveClassId || undefined
+        }, effectiveClassId || undefined);
       }
 
       await loadSubjects();
@@ -133,20 +139,25 @@ export const SubjectManagerModal: React.FC<Props> = ({
 
   const handleDelete = async (id: string, subName: string) => {
     if (!isController) return;
-    if (confirm(`Sei sicuro di voler eliminare la materia "${subName}"?`)) {
-      try {
-        await timetableAdapter.deleteSubject(id);
-        await loadSubjects();
-        if (editingId === id) resetForm();
-        onSubjectChanged?.();
-      } catch (err: any) {
-        setErrorMsg(err.message || 'Errore nell\'eliminazione della materia.');
-      }
+    const confirmed = await confirmAction({
+      title: 'Elimina materia',
+      message: `Sei sicuro di voler eliminare la materia "${subName}" dall'elenco di classe?`,
+      confirmLabel: 'Elimina materia',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+    try {
+      await timetableAdapter.deleteSubject(id);
+      await loadSubjects();
+      if (editingId === id) resetForm();
+      onSubjectChanged?.();
+    } catch (err: any) {
+      setErrorMsg(err.message || "Errore nell'eliminazione della materia.");
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <ModalPortal isOpen={isOpen} onClose={onClose}>
       <div className="bg-white rounded-3xl max-w-3xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200/90 max-h-[92vh] overflow-y-auto flex flex-col">
         
         {/* Header */}
@@ -195,7 +206,7 @@ export const SubjectManagerModal: React.FC<Props> = ({
                   <span>{editingId ? 'Modifica Materia' : 'Crea Nuova Materia'}</span>
                 </h4>
 
-                <form onSubmit={handleSubmit} className="space-y-3.5">
+                <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
                   {errorMsg && (
                     <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
                       {errorMsg}
@@ -209,12 +220,21 @@ export const SubjectManagerModal: React.FC<Props> = ({
                     </label>
                     <input
                       type="text"
-                      required
                       value={name}
-                      onChange={e => setName(e.target.value)}
+                      onChange={e => {
+                        setName(e.target.value);
+                        if (nameError) setNameError(null);
+                      }}
                       placeholder="Es. Informatica, Diritto, Spagnolo..."
-                      className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-2xs"
+                      className={`block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 shadow-2xs ${
+                        nameError
+                          ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                          : 'border-slate-200 focus:ring-indigo-500/20 focus:border-indigo-500'
+                      }`}
                     />
+                    {nameError && (
+                      <p className="text-[11px] font-medium text-rose-600 mt-1">{nameError}</p>
+                    )}
                   </div>
 
                   {/* Categoria */}
@@ -427,6 +447,6 @@ export const SubjectManagerModal: React.FC<Props> = ({
         </div>
 
       </div>
-    </div>
+    </ModalPortal>
   );
 };

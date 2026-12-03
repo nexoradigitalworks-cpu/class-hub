@@ -1,48 +1,62 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { Landmark, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { representationAdapter } from '../services/adapters';
 import { RepresentationItem } from '../types';
 import { CreateRepresentationModal } from '../components/CreateRepresentationModal';
 import { FormSelect } from '../components/ui/FormSelect';
 import { STATUS_OPTIONS } from '../utils/dropdownPresets';
+import { OFFLINE_SYNCED_EVENT } from '../utils/offlineQueue';
+import { CardGridSkeleton } from '../components/ui/Skeletons';
 import {
   Button,
   EmptyState,
   PageHeader,
   PageShell,
-  SurfaceCard,
-  ToastBanner
+  SurfaceCard
 } from '../components/ui/DesignSystem';
 
 export const RepresentationPage: React.FC = () => {
-  const { profile, isController, isAdmin } = useAuth();
+  const { profile, currentClass, isController, isAdmin } = useAuth();
+  const { showToast } = useToast();
+  const { confirmAction } = useConfirm();
+  const targetClassId = profile?.activeClassId || profile?.classId || currentClass?.id || 'cls-dev-test';
+
   const [items, setItems] = useState<RepresentationItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
-
-  const loadData = async () => {
-    if (!profile) return;
+  const loadData = useCallback(async () => {
+    if (!profile) {
+      setLoading(false);
+      return;
+    }
     try {
-      const list = await representationAdapter.getRepresentationItems(
-        profile.classId || profile.activeClassId || 'cls-dev-test'
-      );
+      const list = await representationAdapter.getRepresentationItems(targetClassId);
       setItems(list);
     } catch {
       // Fallback
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [profile, targetClassId]);
 
   useEffect(() => {
+    setLoading(true);
     loadData();
-  }, [profile?.classId, profile?.activeClassId, profile?.uid]);
+  }, [loadData]);
+
+  useEffect(() => {
+    const handleSynced = () => {
+      void loadData();
+    };
+    window.addEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+    return () => window.removeEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+  }, [loadData]);
 
   const handleStatusChange = async (id: string, newStatus: RepresentationItem['status']) => {
     if (!isController && !isAdmin) return;
@@ -56,18 +70,26 @@ export const RepresentationPage: React.FC = () => {
       await loadData();
     } catch (err: any) {
       await loadData();
-      showToast(err.message || "Errore nell'aggiornamento dello stato");
+      showToast(err.message || "Errore nell'aggiornamento dello stato", 'error');
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!isController && !isAdmin) return;
+    const confirmed = await confirmAction({
+      title: 'Elimina istanza',
+      message: 'Vuoi rimuovere questa istanza di rappresentanza?',
+      confirmLabel: 'Elimina',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+
     try {
       await representationAdapter.deleteRepresentationItem(id);
       showToast('Voce rimossa');
       await loadData();
     } catch (err: any) {
-      showToast(err.message || 'Errore nella rimozione');
+      showToast(err.message || 'Errore nella rimozione', 'error');
     }
   };
 
@@ -91,8 +113,6 @@ export const RepresentationPage: React.FC = () => {
 
   return (
     <PageShell maxWidth="xl">
-      <ToastBanner message={toastMessage} icon={<Landmark className="w-4 h-4 text-blue-400 shrink-0" />} />
-
       <PageHeader
         meta={`${items.length} ${items.length === 1 ? 'istanza' : 'istanze'}`}
         title="Rappresentanza di Classe"
@@ -143,7 +163,9 @@ export const RepresentationPage: React.FC = () => {
       </SurfaceCard>
 
       {/* Items List */}
-      {filtered.length > 0 ? (
+      {loading ? (
+        <CardGridSkeleton cards={4} columnsClass="grid-cols-1 md:grid-cols-2" />
+      ) : filtered.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
           {filtered.map((item) => {
             const statusInfo = statusMeta[item.status || 'IN_CORSO'] || statusMeta.IN_CORSO;

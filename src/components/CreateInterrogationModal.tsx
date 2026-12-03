@@ -6,6 +6,8 @@ import { FormSelect } from './ui/FormSelect';
 import { MAX_VOLUNTEERS_OPTIONS, formatSubjectToOption, SUBJECT_OPTIONS } from '../utils/dropdownPresets';
 import { SubjectItem, Interrogation } from '../types';
 import { SelectOption } from './ui/CustomSelect';
+import { ModalPortal } from './ui/ModalPortal';
+import { validateRequired, validateTimeRange } from '../utils/formValidation';
 
 interface Props {
   isOpen: boolean;
@@ -23,6 +25,7 @@ export const CreateInterrogationModal: React.FC<Props> = ({
   onCreated
 }) => {
   const { profile, activeClassId, currentClass } = useAuth();
+  const targetClassId = activeClassId || profile?.classId || profile?.activeClassId || currentClass?.id || '';
 
   const [subjects, setSubjects] = useState<SubjectItem[]>([]);
   const [title, setTitle] = useState('');
@@ -34,47 +37,45 @@ export const CreateInterrogationModal: React.FC<Props> = ({
   const [teacher, setTeacher] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ title?: string | null; date?: string | null; time?: string | null }>({});
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      setError(null);
-      if (interrogationToEdit) {
-        setTitle(interrogationToEdit.title || '');
-        setSubject(interrogationToEdit.subject || 'Filosofia');
-        setDate(interrogationToEdit.date || defaultDate || new Date().toISOString().split('T')[0]);
-        setStartTime(interrogationToEdit.startTime || '10:00');
-        setEndTime(interrogationToEdit.endTime || '11:00');
-        setMaxVolunteers(String(interrogationToEdit.maxVolunteers || 3));
-        setTeacher(interrogationToEdit.teacher || '');
-        setNotes(interrogationToEdit.notes || '');
-      } else {
-        setTitle('');
-        setDate(defaultDate || new Date().toISOString().split('T')[0]);
-        setStartTime('10:00');
-        setEndTime('11:00');
-        setMaxVolunteers('3');
-        setTeacher('');
-        setNotes('');
-      }
-
-      timetableAdapter.getSubjects(profile?.classId || '').then((classSubs) => {
-        setSubjects(classSubs);
-        if (!interrogationToEdit && classSubs.length > 0 && !classSubs.some(s => s.name === subject)) {
-          setSubject(classSubs[0].name);
-          if (classSubs[0].defaultTeacher && !teacher) {
-            setTeacher(classSubs[0].defaultTeacher);
-          }
-        }
-      });
+    if (!isOpen) return;
+    setError(null);
+    setFieldErrors({});
+    if (interrogationToEdit) {
+      setTitle(interrogationToEdit.title || '');
+      setSubject(interrogationToEdit.subject || 'Filosofia');
+      setDate(interrogationToEdit.date || defaultDate || new Date().toISOString().split('T')[0]);
+      setStartTime(interrogationToEdit.startTime || '10:00');
+      setEndTime(interrogationToEdit.endTime || '11:00');
+      setMaxVolunteers(String(interrogationToEdit.maxVolunteers || 3));
+      setTeacher(interrogationToEdit.teacher || '');
+      setNotes(interrogationToEdit.notes || '');
+    } else {
+      setTitle('');
+      setDate(defaultDate || new Date().toISOString().split('T')[0]);
+      setStartTime('10:00');
+      setEndTime('11:00');
+      setMaxVolunteers('3');
+      setTeacher('');
+      setNotes('');
     }
-  }, [isOpen, interrogationToEdit, defaultDate, profile?.classId]);
 
-  if (!isOpen || !profile) return null;
+    timetableAdapter.getSubjects(targetClassId).then((classSubs) => {
+      setSubjects(classSubs);
+      if (!interrogationToEdit && classSubs.length > 0) {
+        const defaultSub = classSubs[0];
+        setSubject((prev) => (classSubs.some((s) => s.name === prev) ? prev : defaultSub.name));
+        setTeacher((prev) => (prev || defaultSub.defaultTeacher || ''));
+      }
+    });
+  }, [isOpen, interrogationToEdit, defaultDate, targetClassId]);
 
   const handleSubjectChange = (val: string) => {
     setSubject(val);
-    const matched = subjects.find(s => s.name === val);
+    const matched = subjects.find((s) => s.name === val);
     if (matched?.defaultTeacher && !teacher) {
       setTeacher(matched.defaultTeacher);
     }
@@ -82,13 +83,19 @@ export const CreateInterrogationModal: React.FC<Props> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!profile) return;
     setError(null);
-    if (!title.trim() || !date) {
-      setError('Compila il titolo e la data.');
+
+    const titleErr = validateRequired(title, "l'argomento o titolo");
+    const dateErr = validateRequired(date, 'la data della prova orale');
+    const timeErr = validateTimeRange(startTime, endTime);
+
+    if (titleErr || dateErr || timeErr) {
+      setFieldErrors({ title: titleErr, date: dateErr, time: timeErr });
       return;
     }
 
-    const targetClassId = activeClassId || profile.classId || profile.activeClassId || currentClass?.id || 'cls-dev-test';
+    const effectiveClassId = targetClassId || 'cls-dev-test';
 
     try {
       setSubmitting(true);
@@ -100,8 +107,8 @@ export const CreateInterrogationModal: React.FC<Props> = ({
           startTime,
           endTime,
           maxVolunteers: Number(maxVolunteers) || 3,
-          teacher: teacher || undefined,
-          notes: notes || undefined
+          teacher: teacher.trim() || undefined,
+          notes: notes.trim() || undefined
         });
       } else {
         await interrogationsAdapter.createInterrogation(
@@ -112,9 +119,9 @@ export const CreateInterrogationModal: React.FC<Props> = ({
             startTime,
             endTime,
             maxVolunteers: Number(maxVolunteers) || 3,
-            teacher: teacher || undefined,
-            notes: notes || undefined,
-            classId: targetClassId
+            teacher: teacher.trim() || undefined,
+            notes: notes.trim() || undefined,
+            classId: effectiveClassId
           },
           profile.uid
         );
@@ -126,20 +133,19 @@ export const CreateInterrogationModal: React.FC<Props> = ({
       onCreated?.();
       onClose();
     } catch (err: any) {
-      setError(err.message || 'Errore nel salvataggio dell\'interrogazione.');
+      setError(err?.message || "Errore nel salvataggio dell'interrogazione.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  const subjectOptions: SelectOption[] = subjects.length > 0 
-    ? subjects.map(formatSubjectToOption) 
+  const subjectOptions: SelectOption[] = subjects.length > 0
+    ? subjects.map(formatSubjectToOption)
     : SUBJECT_OPTIONS;
 
   return (
-    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <ModalPortal isOpen={isOpen && Boolean(profile)} onClose={onClose}>
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200/90 max-h-[92vh] overflow-y-auto">
-        {/* Modal Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <div>
             <h3 className="font-bold text-slate-900 text-lg flex items-center gap-2">
@@ -147,14 +153,16 @@ export const CreateInterrogationModal: React.FC<Props> = ({
               <span>{interrogationToEdit ? 'Modifica Interrogazione' : 'Nuova Interrogazione Programmata'}</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              {interrogationToEdit 
-                ? 'Aggiorna data, posti volontari disponibili o altri dettagli della sessione orale.' 
+              {interrogationToEdit
+                ? 'Aggiorna data, posti volontari disponibili o altri dettagli della sessione orale.'
                 : 'Imposta materia, posti volontari disponibili e orario per la prova orale.'}
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+            aria-label="Chiudi"
           >
             <X className="w-5 h-5" />
           </button>
@@ -167,7 +175,7 @@ export const CreateInterrogationModal: React.FC<Props> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 pt-4">
           {/* Titolo / Argomento */}
           <div className="w-full min-w-0">
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -175,12 +183,24 @@ export const CreateInterrogationModal: React.FC<Props> = ({
             </label>
             <input
               type="text"
-              required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition shadow-2xs"
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (fieldErrors.title) setFieldErrors((p) => ({ ...p, title: null }));
+              }}
+              className={`block w-full min-w-0 max-w-full box-border h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm bg-white border rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition shadow-2xs ${
+                fieldErrors.title
+                  ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                  : 'border-slate-200 focus:ring-purple-500/20 focus:border-purple-500'
+              }`}
               placeholder="Es. Interrogazione Filosofia: Il pessimismo di Schopenhauer"
             />
+            {fieldErrors.title && (
+              <p className="text-[11px] font-medium text-rose-600 mt-1 flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{fieldErrors.title}</span>
+              </p>
+            )}
           </div>
 
           {/* Grid: Materia & Data */}
@@ -201,11 +221,20 @@ export const CreateInterrogationModal: React.FC<Props> = ({
               </label>
               <input
                 type="date"
-                required
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  if (fieldErrors.date) setFieldErrors((p) => ({ ...p, date: null }));
+                }}
+                className={`block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl text-slate-900 focus:outline-none focus:ring-2 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left ${
+                  fieldErrors.date
+                    ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                    : 'border-slate-200 focus:ring-purple-500/20 focus:border-purple-500'
+                }`}
               />
+              {fieldErrors.date && (
+                <p className="text-[11px] font-medium text-rose-600 mt-1">{fieldErrors.date}</p>
+              )}
             </div>
           </div>
 
@@ -234,25 +263,43 @@ export const CreateInterrogationModal: React.FC<Props> = ({
           </div>
 
           {/* Grid: Orari */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start [&>*]:min-w-0">
-            <div className="w-full min-w-0">
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Ora Inizio</label>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
-              />
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start [&>*]:min-w-0">
+              <div className="w-full min-w-0">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Ora Inizio</label>
+                <input
+                  type="time"
+                  value={startTime}
+                  onChange={(e) => {
+                    setStartTime(e.target.value);
+                    if (fieldErrors.time) setFieldErrors((p) => ({ ...p, time: null }));
+                  }}
+                  className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
+                />
+              </div>
+              <div className="w-full min-w-0">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">Ora Fine</label>
+                <input
+                  type="time"
+                  value={endTime}
+                  onChange={(e) => {
+                    setEndTime(e.target.value);
+                    if (fieldErrors.time) setFieldErrors((p) => ({ ...p, time: null }));
+                  }}
+                  className={`block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl text-slate-900 focus:outline-none focus:ring-2 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left ${
+                    fieldErrors.time
+                      ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-200 focus:ring-purple-500/20 focus:border-purple-500'
+                  }`}
+                />
+              </div>
             </div>
-            <div className="w-full min-w-0">
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Ora Fine</label>
-              <input
-                type="time"
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-                className="block w-full min-w-0 max-w-full box-border appearance-none h-[44px] sm:h-[42px] px-3 sm:px-3.5 py-2 text-base sm:text-sm leading-normal bg-white border rounded-xl border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 shadow-2xs cursor-pointer [&::-webkit-date-and-time-value]:text-left"
-              />
-            </div>
+            {fieldErrors.time && (
+              <p className="text-[11px] font-medium text-rose-600 flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{fieldErrors.time}</span>
+              </p>
+            )}
           </div>
 
           {/* Note */}
@@ -267,7 +314,6 @@ export const CreateInterrogationModal: React.FC<Props> = ({
             />
           </div>
 
-          {/* Footer Actions */}
           <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
             <button
               type="button"
@@ -288,6 +334,6 @@ export const CreateInterrogationModal: React.FC<Props> = ({
           </div>
         </form>
       </div>
-    </div>
+    </ModalPortal>
   );
 };

@@ -161,18 +161,22 @@ export const MobileNavigation: React.FC<MobileNavProps> = ({
           )}
           <div className="relative z-10">
             <Menu className={`w-5 h-5 ${isOtherActive ? 'text-slate-900' : 'text-slate-400'}`} />
-            {Boolean(
-              (counts?.surveysCount && counts.surveysCount > 0) ||
-                (counts?.newProfilesCount && counts.newProfilesCount > 0)
-            ) && (
-              <span
-                className={`absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full ring-2 ring-white ${
-                  counts?.newProfilesCount && counts.newProfilesCount > 0
-                    ? 'bg-emerald-500'
-                    : 'bg-amber-500'
-                }`}
-              />
-            )}
+            {(() => {
+              const hiddenBadgeCount =
+                (counts?.surveysCount || 0) + (counts?.newProfilesCount || 0);
+              if (hiddenBadgeCount <= 0) return null;
+              return (
+                <span
+                  className={`absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 text-white rounded-full text-[9px] font-bold flex items-center justify-center tabular-nums ring-2 ring-white ${
+                    counts?.newProfilesCount && counts.newProfilesCount > 0
+                      ? 'bg-emerald-600'
+                      : 'bg-amber-500'
+                  }`}
+                >
+                  {hiddenBadgeCount > 99 ? '99+' : hiddenBadgeCount}
+                </span>
+              );
+            })()}
           </div>
           <span className="relative z-10 text-[10px] tracking-tight mt-1 leading-none">Altro</span>
         </motion.button>

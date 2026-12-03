@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion } from 'motion/react';
 import {
   Clock,
@@ -17,6 +17,8 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { interrogationsAdapter } from '../services/adapters';
 import { Interrogation } from '../types';
 import { toggleVolunteerReservation } from '../services/interrogations';
@@ -28,18 +30,28 @@ import { SUBJECT_OPTIONS } from '../utils/dropdownPresets';
 import { AVATAR_COLORS } from '../utils/theme';
 import { formatVolunteerName, formatInterrogationDate } from '../utils/formatters';
 import {
+  enqueueOfflineAction,
+  isOfflineOrNetworkError,
+  OFFLINE_SYNCED_EVENT
+} from '../utils/offlineQueue';
+import { CardGridSkeleton } from '../components/ui/Skeletons';
+import {
   Button,
   EmptyState,
   PageHeader,
   PageShell,
   SegmentedControl,
-  SurfaceCard,
-  ToastBanner
+  SurfaceCard
 } from '../components/ui/DesignSystem';
 
 export const InterrogationsPage: React.FC = () => {
-  const { profile, isController, isAdmin } = useAuth();
+  const { profile, currentClass, isController, isAdmin } = useAuth();
+  const { showToast } = useToast();
+  const { confirmAction } = useConfirm();
+  const targetClassId = profile?.activeClassId || profile?.classId || currentClass?.id || 'cls-dev-test';
+
   const [interrogations, setInterrogations] = useState<Interrogation[]>([]);
+  const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'SCHEDULED' | 'ARCHIVE'>('SCHEDULED');
   const [selectedSubject, setSelectedSubject] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -48,28 +60,34 @@ export const InterrogationsPage: React.FC = () => {
   const [interrogationToManageVolunteers, setInterrogationToManageVolunteers] =
     useState<Interrogation | null>(null);
   const [isManageVolunteersModalOpen, setIsManageVolunteersModalOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
-  };
-
-  const loadData = async () => {
-    if (!profile) return;
+  const loadData = useCallback(async () => {
+    if (!profile) {
+      setLoading(false);
+      return;
+    }
     try {
-      const list = await interrogationsAdapter.getInterrogations(
-        profile.classId || profile.activeClassId || 'cls-dev-test'
-      );
+      const list = await interrogationsAdapter.getInterrogations(targetClassId);
       setInterrogations(list);
     } catch {
       // Fallback
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [profile, targetClassId]);
 
   useEffect(() => {
+    setLoading(true);
     loadData();
-  }, [profile?.classId, profile?.activeClassId, profile?.uid]);
+  }, [loadData]);
+
+  useEffect(() => {
+    const handleSynced = () => {
+      void loadData();
+    };
+    window.addEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+    return () => window.removeEventListener(OFFLINE_SYNCED_EVENT, handleSynced);
+  }, [loadData]);
 
   const handleVolunteerAction = async (interrogationId: string) => {
     if (!profile) return;
@@ -113,7 +131,7 @@ export const InterrogationsPage: React.FC = () => {
     );
 
     try {
-      const res = await toggleVolunteerReservation(profile.classId || '', interrogationId, {
+      const res = await toggleVolunteerReservation(targetClassId, interrogationId, {
         uid: myUid,
         name: myName,
         avatarId: profile.avatarId
@@ -121,8 +139,23 @@ export const InterrogationsPage: React.FC = () => {
       showToast(res.message);
       await loadData();
     } catch (err: any) {
+      if (isOfflineOrNetworkError(err)) {
+        enqueueOfflineAction(
+          'TOGGLE_VOLUNTEER',
+          `${isAlreadyBooked ? 'Ritiro' : 'Prenotazione'} ${targetInter.subject}`,
+          {
+            classId: targetClassId,
+            interrogationId,
+            userId: myUid,
+            fullName: myName,
+            avatarId: profile.avatarId || 'avatar-blue'
+          }
+        );
+        showToast('Offline: prenotazione salvata in coda per la sincronizzazione.', 'info');
+        return;
+      }
       setInterrogations(currentInters);
-      showToast(err.message || 'Errore nella prenotazione.');
+      showToast(err.message || 'Errore nella prenotazione.', 'error');
     }
   };
 
@@ -140,20 +173,26 @@ export const InterrogationsPage: React.FC = () => {
       await loadData();
     } catch (err: any) {
       await loadData();
-      showToast(err.message || "Errore nell'aggiornamento dello stato.");
+      showToast(err.message || "Errore nell'aggiornamento dello stato.", 'error');
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!isController && !isAdmin) return;
-    if (confirm('Sei sicuro di voler eliminare questa interrogazione?')) {
-      try {
-        await interrogationsAdapter.deleteInterrogation(id);
-        showToast('Interrogazione eliminata');
-        await loadData();
-      } catch (err: any) {
-        showToast(err.message || "Errore nell'eliminazione.");
-      }
+    const confirmed = await confirmAction({
+      title: 'Elimina interrogazione',
+      message: 'Sei sicuro di voler eliminare questa interrogazione e le prenotazioni associate?',
+      confirmLabel: 'Elimina',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+
+    try {
+      await interrogationsAdapter.deleteInterrogation(id);
+      showToast('Interrogazione eliminata');
+      await loadData();
+    } catch (err: any) {
+      showToast(err.message || "Errore nell'eliminazione.", 'error');
     }
   };
 
@@ -274,8 +313,6 @@ export const InterrogationsPage: React.FC = () => {
 
   return (
     <PageShell maxWidth="xl">
-      <ToastBanner message={toastMessage} icon={<Clock className="w-4 h-4 text-purple-400 shrink-0" />} />
-
       <PageHeader
         meta={`${scheduledInterrogations.length} in programma · ${archivedInterrogations.length} in archivio`}
         title="Interrogazioni & Volontari"
@@ -357,7 +394,9 @@ export const InterrogationsPage: React.FC = () => {
       </SurfaceCard>
 
       {/* Interrogations Grid */}
-      {filtered.length > 0 ? (
+      {loading ? (
+        <CardGridSkeleton cards={6} />
+      ) : filtered.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filtered.map((item) => {
             const isBooked = Boolean(
@@ -401,7 +440,6 @@ export const InterrogationsPage: React.FC = () => {
                 }`}
               >
                 <div className="space-y-3.5">
-                  {/* Quiet 1-line unboxed metadata kicker */}
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5 min-w-0 font-semibold text-purple-700">
                       <span className="w-2 h-2 rounded-full bg-purple-600 shrink-0" />
@@ -419,7 +457,6 @@ export const InterrogationsPage: React.FC = () => {
                     </span>
                   </div>
 
-                  {/* Title & Date */}
                   <div className="space-y-1">
                     <h3 className="text-base font-bold text-slate-900 leading-snug">
                       {item.title}
@@ -436,7 +473,6 @@ export const InterrogationsPage: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Volunteers & Capacity */}
                   <div className="space-y-2.5 pt-3 border-t border-slate-100">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-slate-700">Partecipanti</span>

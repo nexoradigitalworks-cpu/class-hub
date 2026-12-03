@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ToastProvider, useToast } from './context/ToastContext';
+import { ConfirmProvider } from './context/ConfirmContext';
 import { Sidebar, NavigationTab } from './components/Sidebar';
 import { MobileNavigation } from './components/MobileNavigation';
 import { AccountPage } from './pages/AccountPage';
@@ -22,12 +24,14 @@ import { ClassHubLogo } from './components/ClassHubLogo';
 import { UpdatePasswordModal } from './components/UpdatePasswordModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { StudentProfileModule } from './components/StudentProfileModule';
-import { ToastBanner } from './components/ui/DesignSystem';
 import {
+  eventsAdapter,
   interrogationsAdapter,
   noticesAdapter,
+  representationAdapter,
   studentProfileAdapter,
-  surveysAdapter
+  surveysAdapter,
+  timetableAdapter
 } from './services/adapters';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { processScheduledReminders } from './services/scheduledReminders';
@@ -38,8 +42,26 @@ import {
   ProfileModuleStep
 } from './utils/profileCompletion';
 import { getUnseenCompletedStudents } from './utils/adminProfileNotifications';
+import {
+  OFFLINE_SYNCED_EVENT,
+  registerOfflineQueueExecutor
+} from './utils/offlineQueue';
 import { StudentProfileBundle } from './types';
 import { Loader2, LogOut, ShieldCheck, X } from 'lucide-react';
+
+const VALID_TABS: NavigationTab[] = [
+  'calendario',
+  'interrogazioni',
+  'orario',
+  'avvisi',
+  'materiali',
+  'sondaggi',
+  'rappresentanza',
+  'profilo',
+  'studenti',
+  'controllo',
+  'account'
+];
 
 const getLegalRoute = (): 'privacy' | 'terms' | null => {
   if (typeof window === 'undefined') return null;
@@ -48,6 +70,20 @@ const getLegalRoute = (): 'privacy' | 'terms' | null => {
   if (path === '/privacy' || hash === '#/privacy' || hash === '#privacy') return 'privacy';
   if (path === '/terms' || hash === '#/terms' || hash === '#terms') return 'terms';
   return null;
+};
+
+const getTabFromLocation = (): NavigationTab => {
+  if (typeof window === 'undefined') return 'calendario';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = (params.get('tab') || '').toLowerCase() as NavigationTab;
+    if (VALID_TABS.includes(raw)) {
+      return raw;
+    }
+  } catch {
+    // Ignore malformed query string
+  }
+  return 'calendario';
 };
 
 function AppContent() {
@@ -61,9 +97,10 @@ function AppContent() {
     logout,
     refreshUserProfile
   } = useAuth();
+  const { showToast } = useToast();
   const activeClassId = profile?.activeClassId || profile?.classId || '';
 
-  const [currentTab, setCurrentTab] = useState<NavigationTab>('calendario');
+  const [currentTab, setCurrentTab] = useState<NavigationTab>(() => getTabFromLocation());
   const [openProfileModuleSignal, setOpenProfileModuleSignal] = useState(false);
   const [profileModuleTargetStep, setProfileModuleTargetStep] = useState<ProfileModuleStep | undefined>(undefined);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -77,7 +114,6 @@ function AppContent() {
   const [ownProfileBundle, setOwnProfileBundle] = useState<StudentProfileBundle | null>(null);
   const [loadingOwnProfile, setLoadingOwnProfile] = useState(false);
   const [gateDismissed, setGateDismissed] = useState(false);
-  const [appToast, setAppToast] = useState<string | null>(null);
   const [counts, setCounts] = useState({
     interrogationsCount: 0,
     noticesCount: 0,
@@ -86,9 +122,73 @@ function AppContent() {
   });
   const prevUnseenCountRef = useRef(0);
 
-  const showToast = useCallback((msg: string) => {
-    setAppToast(msg);
-    setTimeout(() => setAppToast(null), 3600);
+  const selectTab = useCallback((tab: NavigationTab, options?: { replace?: boolean }) => {
+    setCurrentTab(tab);
+    if (typeof window === 'undefined' || getLegalRoute()) return;
+    try {
+      const url = new URL(window.location.href);
+      if (tab === 'calendario') {
+        url.searchParams.delete('tab');
+      } else {
+        url.searchParams.set('tab', tab);
+      }
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+      const currUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextUrl !== currUrl) {
+        if (options?.replace) {
+          window.history.replaceState({}, '', nextUrl);
+        } else {
+          window.history.pushState({}, '', nextUrl);
+        }
+      }
+    } catch {
+      // Ignore history API issues
+    }
+  }, []);
+
+  // Register resilient offline queue executor once
+  useEffect(() => {
+    registerOfflineQueueExecutor(async (action) => {
+      switch (action.type) {
+        case 'ADD_EVENT':
+          await eventsAdapter.addEvent(action.payload as any);
+          break;
+        case 'ADD_NOTICE':
+          await noticesAdapter.addNotice(action.payload.notice, action.payload.userId);
+          break;
+        case 'ADD_SURVEY':
+          await surveysAdapter.addSurvey(action.payload.survey, action.payload.userId);
+          break;
+        case 'VOTE_SURVEY':
+          await surveysAdapter.voteSurvey(
+            action.payload.surveyId,
+            action.payload.optionId,
+            action.payload.userId
+          );
+          break;
+        case 'ADD_REPRESENTATION':
+          await representationAdapter.addRepresentationItem(action.payload.item, action.payload.userId);
+          break;
+        case 'UPDATE_TIMETABLE_SLOT':
+          await timetableAdapter.updateTimetableSlot(action.payload.slot, action.payload.classId);
+          break;
+        case 'TOGGLE_VOLUNTEER':
+          await interrogationsAdapter.toggleVolunteer(action.payload.interrogationId, {
+            uid: action.payload.userId,
+            name: action.payload.fullName,
+            avatarId: action.payload.avatarId || 'avatar-blue'
+          });
+          break;
+        case 'SAVE_STUDENT_DETAILS':
+          await studentProfileAdapter.saveStudentDetails(
+            action.payload.userId,
+            action.payload.viewerUserId,
+            action.payload.viewerRole,
+            action.payload.details
+          );
+          break;
+      }
+    });
   }, []);
 
   // Listen for Supabase password recovery events & URL recovery tokens
@@ -120,9 +220,11 @@ function AppContent() {
     }
   }, []);
 
+  // Legal routes + URL ?tab= deep-link synchronization on Back/Forward
   useEffect(() => {
     const handleLocationChange = () => {
       setLegalRoute(getLegalRoute());
+      setCurrentTab(getTabFromLocation());
     };
     window.addEventListener('popstate', handleLocationChange);
     window.addEventListener('hashchange', handleLocationChange);
@@ -132,9 +234,25 @@ function AppContent() {
     };
   }, []);
 
+  // Deep linking from Push Notification click via Service Worker postMessage
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data?.type === 'CLASSHUB_NAVIGATE' && data?.tab && VALID_TABS.includes(data.tab)) {
+        setGateDismissed(true);
+        setMobileMenuOpen(false);
+        selectTab(data.tab);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+  }, [selectTab]);
+
   const navigateTo = (path: string) => {
     window.history.pushState({}, '', path);
     setLegalRoute(getLegalRoute());
+    setCurrentTab(getTabFromLocation());
   };
 
   const loadOwnProfile = useCallback(async () => {
@@ -228,6 +346,26 @@ function AppContent() {
       processScheduledReminders(profile).catch(() => {});
     }
   }, [activeClassId, profile?.uid, updateCounts]);
+
+  // Notify and refresh counters/profile whenever offline queue finishes syncing
+  useEffect(() => {
+    const handleOfflineSynced = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ syncedCount?: number; remainingCount?: number }>).detail;
+      const synced = detail?.syncedCount || 0;
+      if (synced > 0) {
+        showToast(
+          synced === 1
+            ? '1 modifica offline sincronizzata sul cloud!'
+            : `${synced} modifiche offline sincronizzate sul cloud!`,
+          'success'
+        );
+        void loadOwnProfile();
+        void updateCounts();
+      }
+    };
+    window.addEventListener(OFFLINE_SYNCED_EVENT, handleOfflineSynced);
+    return () => window.removeEventListener(OFFLINE_SYNCED_EVENT, handleOfflineSynced);
+  }, [showToast, loadOwnProfile, updateCounts]);
 
   // Real-time listeners for profile completion & Admin arrival badge updates
   useEffect(() => {
@@ -354,8 +492,6 @@ function AppContent() {
   if (!gateDismissed && !isProfileComplete && ownProfileBundle && ownProfileBundle.completion.percentage < 100) {
     return (
       <div className="min-h-screen w-screen bg-[#F7F8FA] text-[#0F172A] font-sans antialiased flex flex-col overflow-y-auto">
-        <ToastBanner message={appToast} />
-
         {isPasswordRecoveryActive && (
           <UpdatePasswordModal
             onSuccess={() => {
@@ -382,7 +518,7 @@ function AppContent() {
                 type="button"
                 onClick={() => {
                   setGateDismissed(true);
-                  setCurrentTab('calendario');
+                  selectTab('calendario');
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200/90 transition cursor-pointer"
                 title="Chiudi notifica ed entra nell'app"
@@ -433,17 +569,17 @@ function AppContent() {
               }}
               onClose={() => {
                 setGateDismissed(true);
-                setCurrentTab('calendario');
+                selectTab('calendario');
               }}
               onCompleted={async () => {
                 markProfileLocallyCompleted(profile.uid, activeClassId);
                 setGateDismissed(true);
                 await loadOwnProfile();
                 await updateCounts();
-                setCurrentTab('calendario');
-                showToast('Profilo completato, salvato e inviato all\'Admin!');
+                selectTab('calendario');
+                showToast("Profilo completato, salvato e inviato all'Admin!");
               }}
-              onNotify={showToast}
+              onNotify={(msg) => showToast(msg)}
             />
           </div>
         </main>
@@ -454,8 +590,6 @@ function AppContent() {
   // 4. Authenticated User with Class & Complete Profile -> Full ClassHub Workspace (Default Home: Calendario)
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#F7F8FA] text-[#0F172A] font-sans antialiased selection:bg-blue-100 selection:text-blue-900">
-      <ToastBanner message={appToast} />
-
       {/* Update Password Modal from email reset flow */}
       {isPasswordRecoveryActive && (
         <UpdatePasswordModal
@@ -468,12 +602,11 @@ function AppContent() {
 
       {/* Main App Body */}
       <div className="flex-1 flex overflow-hidden relative">
-        
         {/* Desktop & Tablet Sidebar (Column 1) */}
         <div className="hidden lg:block h-full">
           <Sidebar
             currentTab={currentTab}
-            onSelectTab={setCurrentTab}
+            onSelectTab={(tab) => selectTab(tab)}
             counts={counts}
           />
         </div>
@@ -482,14 +615,14 @@ function AppContent() {
         <AnimatePresence>
           {mobileMenuOpen && (
             <div className="lg:hidden fixed inset-0 z-50 flex">
-              <motion.div 
+              <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
                 onClick={() => setMobileMenuOpen(false)}
               />
-              <motion.div 
+              <motion.div
                 initial={{ x: -280 }}
                 animate={{ x: 0 }}
                 exit={{ x: -280 }}
@@ -509,9 +642,10 @@ function AppContent() {
                   <Sidebar
                     currentTab={currentTab}
                     onSelectTab={(tab) => {
-                      setCurrentTab(tab);
+                      selectTab(tab);
                       setMobileMenuOpen(false);
                     }}
+                    onActionCloseDrawer={() => setMobileMenuOpen(false)}
                     counts={counts}
                   />
                 </div>
@@ -535,11 +669,11 @@ function AppContent() {
                 <CalendarHome
                   ownProfile={ownProfileBundle}
                   onRefreshOwnProfile={loadOwnProfile}
-                  onOpenInterrogationsTab={() => setCurrentTab('interrogazioni')}
+                  onOpenInterrogationsTab={() => selectTab('interrogazioni')}
                   onOpenProfileModule={(step?: ProfileModuleStep) => {
                     setProfileModuleTargetStep(step);
                     setOpenProfileModuleSignal(true);
-                    setCurrentTab('profilo');
+                    selectTab('profilo');
                   }}
                 />
               )}
@@ -576,7 +710,7 @@ function AppContent() {
       {/* Mobile Bottom Navigation for iPhone */}
       <MobileNavigation
         currentTab={currentTab}
-        onSelectTab={setCurrentTab}
+        onSelectTab={(tab) => selectTab(tab)}
         onOpenMenu={() => setMobileMenuOpen(true)}
         counts={counts}
       />
@@ -599,8 +733,11 @@ function AppContent() {
 export default function App() {
   return (
     <AuthProvider>
-      <AppContent />
+      <ToastProvider>
+        <ConfirmProvider>
+          <AppContent />
+        </ConfirmProvider>
+      </ToastProvider>
     </AuthProvider>
   );
 }
-

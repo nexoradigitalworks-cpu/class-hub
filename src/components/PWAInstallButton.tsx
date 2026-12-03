@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Smartphone, Share, PlusSquare, X, CheckCircle2 } from 'lucide-react';
 import { usePWAInstall } from '../utils/usePWAInstall';
+import { ModalPortal } from './ui/ModalPortal';
 
 interface PWAInstallButtonProps {
   variant?: 'sidebar' | 'header' | 'compact';
@@ -85,9 +86,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       )}
 
       {/* iOS Safari Installation Guide Modal */}
-      {showIOSGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-fadeIn">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl border border-slate-100 relative">
+      <ModalPortal isOpen={showIOSGuide} onClose={() => setShowIOSGuide(false)}>
+        <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl border border-slate-100 relative animate-fadeIn">
             <button
               onClick={() => setShowIOSGuide(false)}
               className="absolute top-4 right-4 p-1 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition cursor-pointer"
@@ -140,14 +140,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             </div>
 
             <button
+              type="button"
               onClick={() => setShowIOSGuide(false)}
               className="mt-4 w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition cursor-pointer"
             >
               Ho capito
             </button>
-          </div>
         </div>
-      )}
+      </ModalPortal>
     </>
   );
 };
